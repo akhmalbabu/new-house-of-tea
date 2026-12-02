@@ -21,6 +21,7 @@ import { CATEGORIES } from '../data/seedData';
 import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { VariantBottomSheet } from '../components/VariantBottomSheet';
+import { MenuImage } from '../components/MenuImage';
 import {
   buildWhatsAppOrderText,
   buildWhatsAppUrl,
@@ -80,12 +81,6 @@ export function StaffPortal({ onNavigate }) {
       setUsername('');
       setPassword('');
     }
-  };
-
-  const quickFillStaff = (u, p) => {
-    setUsername(u);
-    setPassword(p);
-    setLoginError('');
   };
 
   const filteredItems = useMemo(() => {
@@ -312,24 +307,11 @@ export function StaffPortal({ onNavigate }) {
               </button>
             </form>
 
-            {/* Pre-seeded Staff Quick Fill */}
-            <div className="pt-3 border-t border-[#2A2A32] space-y-2">
-              <p className="text-[11px] font-bold text-[#B3B3BD]">
-                Quick Demo Accounts (click to fill):
+            {staffAccounts.length === 0 && (
+              <p className="text-[11px] text-[#B3B3BD] text-center pt-1">
+                Staff accounts are assigned by the Cafeteria Admin in the Admin Portal.
               </p>
-              <div className="flex flex-wrap gap-1.5">
-                {staffAccounts.slice(0, 4).map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => quickFillStaff(s.username, s.password)}
-                    className="px-2.5 py-1.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00]/60 text-[11px] font-bold text-white cursor-pointer"
-                  >
-                    {s.username} / {s.password} {!s.active ? '(Inactive)' : ''}
-                  </button>
-                ))}
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
@@ -340,7 +322,7 @@ export function StaffPortal({ onNavigate }) {
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col">
       {/* Top Staff POS Bar */}
-      <header className="sticky top-0 z-30 bg-[#16161A]/95 backdrop-blur-md border-b border-[#2A2A32] px-4 py-3">
+      <header className="sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 py-3">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -454,7 +436,7 @@ export function StaffPortal({ onNavigate }) {
 
             {/* Rapid Tap Product Tiles */}
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
-              {filteredItems.map((item) => {
+              {filteredItems.map((item, idx) => {
                 const pricing = getItemPricing(item);
                 const itemNum = formatItemNumber(item);
 
@@ -471,10 +453,11 @@ export function StaffPortal({ onNavigate }) {
                     }`}
                   >
                     <div className="flex items-start gap-2">
-                      <img
+                      <MenuImage
                         src={item.image}
                         alt={item.nameEn}
-                        className="w-12 aspect-[3/4] rounded-xl object-cover shrink-0 bg-[#0B0B0D]"
+                        eager={idx < 4}
+                        wrapperClassName="w-12 aspect-[3/4] rounded-xl shrink-0"
                       />
                       <div className="min-w-0 flex-1">
                         <span className="inline-block text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-[#FF8A00]/15 border border-[#FF8A00]/45 text-[#FF8A00]">

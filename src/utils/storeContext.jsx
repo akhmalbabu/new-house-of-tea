@@ -8,15 +8,17 @@ import {
 
 import { formatItemNumber, sortItemsByNumber } from './whatsapp';
 
+const STORAGE_NAMESPACE = 'nhot_prod_v1';
+
 const STORAGE_KEYS = {
-  SETTINGS: 'nhot_store_settings_v5',
-  MENU: 'nhot_menu_v5',
-  BANNERS: 'nhot_banners_v5',
-  STAFF: 'nhot_staff_accounts_v5',
-  ORDERS: 'nhot_orders_v5',
-  CART: 'nhot_customer_cart_v5',
-  ADMIN_AUTH: 'nhot_admin_auth_v5',
-  STAFF_AUTH: 'nhot_staff_auth_v5',
+  SETTINGS: `${STORAGE_NAMESPACE}_settings`,
+  MENU: `${STORAGE_NAMESPACE}_menu`,
+  BANNERS: `${STORAGE_NAMESPACE}_banners`,
+  STAFF: `${STORAGE_NAMESPACE}_staff`,
+  ORDERS: `${STORAGE_NAMESPACE}_orders`,
+  CART: `${STORAGE_NAMESPACE}_cart`,
+  ADMIN_AUTH: `${STORAGE_NAMESPACE}_admin_auth`,
+  STAFF_AUTH: `${STORAGE_NAMESPACE}_staff_auth`,
 };
 
 function clearLegacyStorageKeys() {

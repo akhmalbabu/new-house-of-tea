@@ -1,13 +1,26 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { StoreProvider } from './utils/storeContext';
 import { CustomerStorefront } from './pages/CustomerStorefront';
-import { AdminPortal } from './pages/AdminPortal';
-import { StaffPortal } from './pages/StaffPortal';
+
+const AdminPortal = lazy(() =>
+  import('./pages/AdminPortal').then((m) => ({ default: m.AdminPortal }))
+);
+const StaffPortal = lazy(() =>
+  import('./pages/StaffPortal').then((m) => ({ default: m.StaffPortal }))
+);
 
 function normalizePath(pathname) {
   const clean = (pathname || '/').replace(/\/+$/, '') || '/';
   if (clean === '/admin' || clean === '/staff') return clean;
   return '/';
+}
+
+function PortalFallback() {
+  return (
+    <div className="min-h-screen bg-[#0B0B0D] text-[#B3B3BD] flex items-center justify-center text-xs font-bold">
+      Loading portal...
+    </div>
+  );
 }
 
 export function App() {
@@ -33,9 +46,13 @@ export function App() {
   return (
     <StoreProvider>
       {route === '/admin' ? (
-        <AdminPortal onNavigate={navigate} />
+        <Suspense fallback={<PortalFallback />}>
+          <AdminPortal onNavigate={navigate} />
+        </Suspense>
       ) : route === '/staff' ? (
-        <StaffPortal onNavigate={navigate} />
+        <Suspense fallback={<PortalFallback />}>
+          <StaffPortal onNavigate={navigate} />
+        </Suspense>
       ) : (
         <CustomerStorefront onNavigate={navigate} />
       )}

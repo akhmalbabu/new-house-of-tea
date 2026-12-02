@@ -17,13 +17,13 @@ import {
   Settings,
   UtensilsCrossed,
   RotateCcw,
-  KeyRound,
   Save,
   Flame,
 } from 'lucide-react';
 import { CATEGORIES, INITIAL_MENU_ITEMS } from '../data/seedData';
 import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
+import { MenuImage } from '../components/MenuImage';
 import { formatItemNumber, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem } from '../utils/pricing';
 
@@ -45,7 +45,7 @@ const EMPTY_ITEM = {
   isOfferPinned: false,
   variants: [],
   badge: '',
-  image: '/images/01.png',
+  image: '/images/01.webp',
   inStock: true,
   visible: true,
 };
@@ -343,29 +343,6 @@ export function AdminPortal({ onNavigate }) {
                 Unlock Admin Dashboard
               </button>
             </form>
-
-            {/* Demo Password Card */}
-            <div className="p-3.5 rounded-2xl bg-[#0B0B0D] border border-[#2A2A32] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs">
-                <KeyRound className="w-4 h-4 shrink-0 text-[#FF8A00]" />
-                <div>
-                  <p className="font-bold text-white">Demo Admin Password</p>
-                  <p className="text-[#B3B3BD]">
-                    Password: <code className="font-extrabold text-[#FF8A00]">admin123</code>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setPasswordInput(storeSettings.adminPassword || 'admin123');
-                  setLoginError('');
-                }}
-                className="px-3 py-1.5 rounded-full bg-[#16161A] border border-[#2A2A32] hover:border-[#FF6B00] text-xs font-extrabold text-white cursor-pointer"
-              >
-                Auto-fill
-              </button>
-            </div>
           </div>
         </div>
       </div>
@@ -376,7 +353,7 @@ export function AdminPortal({ onNavigate }) {
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white pb-12">
       {/* Top Admin Header */}
-      <header className="sticky top-0 z-30 bg-[#16161A]/95 backdrop-blur-md border-b border-[#2A2A32] px-4 py-3">
+      <header className="sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 py-3">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -501,7 +478,7 @@ export function AdminPortal({ onNavigate }) {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {filteredMenu.map((item) => {
+              {filteredMenu.map((item, idx) => {
                 const hasVariants = item.variants && item.variants.length > 0;
                 const itemNum = formatItemNumber(item);
                 const pricing = getItemPricing(item);
@@ -514,10 +491,11 @@ export function AdminPortal({ onNavigate }) {
                     }`}
                   >
                     <div className="flex items-start gap-3">
-                      <img
+                      <MenuImage
                         src={item.image}
                         alt={item.nameEn}
-                        className="w-16 aspect-[3/4] rounded-2xl object-cover shrink-0 bg-[#0B0B0D]"
+                        eager={idx < 4}
+                        wrapperClassName="w-16 aspect-[3/4] rounded-2xl shrink-0"
                       />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -682,7 +660,7 @@ export function AdminPortal({ onNavigate }) {
                     ctaText: 'Order Now',
                     badge: 'SPECIAL',
                     targetCategory: 'buckets-family',
-                    image: '/images/01.png',
+                    image: '/images/01.webp',
                     bgGradient: 'from-[#E4002B] via-[#C90A24] to-[#FF6B00]',
                     active: true,
                   });

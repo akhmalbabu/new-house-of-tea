@@ -39,16 +39,17 @@ body {
   direction: rtl;
 }
 
-/* Dark elevated charcoal card & shadow utilities */
+/* Dark elevated charcoal card & lightweight GPU-friendly surface utilities */
 .app-card {
   background: #16161A;
   border: 1px solid #2A2A32;
   border-radius: 18px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35);
+  contain: layout style;
 }
 
 .app-card-hover {
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s ease;
+  will-change: transform;
 }
 
 .app-card-hover:hover {

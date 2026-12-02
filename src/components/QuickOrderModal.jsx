@@ -18,6 +18,7 @@ import {
   generateOrderId,
 } from '../utils/whatsapp';
 import { OrderCheckoutForm, useCheckoutState } from './OrderCheckoutForm';
+import { MenuImage } from './MenuImage';
 
 export function QuickOrderModal({ payload, onClose }) {
   const { storeSettings, addOrder } = useStore();
@@ -119,7 +120,7 @@ export function QuickOrderModal({ payload, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 animate-fade-in"
       onClick={onClose}
     >
       <div
@@ -210,10 +211,11 @@ export function QuickOrderModal({ payload, onClose }) {
             <>
               {/* Selected Item Card */}
               <div className="app-card p-3 flex items-center gap-3">
-                <img
+                <MenuImage
                   src={item.image}
                   alt={item.nameEn}
-                  className="w-16 aspect-[3/4] rounded-xl object-cover shrink-0 bg-[#0B0B0D]"
+                  eager
+                  wrapperClassName="w-16 aspect-[3/4] rounded-xl shrink-0"
                 />
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-extrabold text-white truncate">

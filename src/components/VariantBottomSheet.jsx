@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Minus, Plus, Check, ShoppingCart, MessageCircle } from 'lucide-react';
 import { formatItemNumber } from '../utils/whatsapp';
 import { getVariantPricing, getItemPricing } from '../utils/pricing';
+import { MenuImage } from './MenuImage';
 
 export function VariantBottomSheet({
   item,
@@ -48,7 +49,7 @@ export function VariantBottomSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 animate-fade-in"
       onClick={onClose}
     >
       <div
@@ -57,13 +58,12 @@ export function VariantBottomSheet({
       >
         {/* Top 3:4 image + header */}
         <div className="relative p-4 sm:p-5 bg-[#0B0B0D] border-b border-[#2A2A32] shrink-0 flex items-start gap-3.5">
-          <div className="w-24 sm:w-28 aspect-[3/4] rounded-2xl overflow-hidden bg-[#16161A] border border-[#2A2A32] shrink-0 shadow-lg">
-            <img
-              src={item.image}
-              alt={item.nameEn}
-              className="w-full h-full object-cover"
-            />
-          </div>
+          <MenuImage
+            src={item.image}
+            alt={item.nameEn}
+            eager
+            wrapperClassName="w-24 sm:w-28 aspect-[3/4] rounded-2xl border border-[#2A2A32] shrink-0 shadow-lg"
+          />
 
           <div className="flex-1 min-w-0 pr-8 space-y-1.5">
             <div className="flex items-center gap-1.5 flex-wrap">

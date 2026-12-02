@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   Menu,
   Search,
   SlidersHorizontal,
   ShoppingBag,
-  ShoppingCart,
   Home,
   UtensilsCrossed,
   Tag,
@@ -28,6 +27,8 @@ import { BrandLogo } from '../components/BrandLogo';
 import { VariantBottomSheet } from '../components/VariantBottomSheet';
 import { CartDrawer } from '../components/CartDrawer';
 import { QuickOrderModal } from '../components/QuickOrderModal';
+import { MenuImage } from '../components/MenuImage';
+import { ProductCard } from '../components/ProductCard';
 import { formatItemNumber, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem } from '../utils/pricing';
 
@@ -135,37 +136,43 @@ export function CustomerStorefront({ onNavigate }) {
     return visibleItems.filter((item) => isHotOfferItem(item) || Boolean(item.badge));
   }, [visibleItems]);
 
-  const showToastMsg = (msg) => {
+  const showToastMsg = useCallback((msg) => {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
     }, 1900);
-  };
+  }, []);
 
-  // Add to Cart handler
-  const handleAddToCartClick = (item) => {
-    if (!item.inStock) return;
-    if (item.variants && item.variants.length > 0) {
-      setVariantSheet({ item, mode: 'cart' });
-    } else {
-      addToCart(item, null, 1);
-      showToastMsg(`Added [${formatItemNumber(item)}] ${item.nameEn}`);
-    }
-  };
+  // Add to Cart handler (memoized for ProductCard)
+  const handleAddToCartClick = useCallback(
+    (item) => {
+      if (!item.inStock) return;
+      if (item.variants && item.variants.length > 0) {
+        setVariantSheet({ item, mode: 'cart' });
+      } else {
+        addToCart(item, null, 1);
+        showToastMsg(`Added [${formatItemNumber(item)}] ${item.nameEn}`);
+      }
+    },
+    [addToCart, showToastMsg]
+  );
 
   // Direct Single-Item WhatsApp Order opens Quick Order & Delivery Details modal
-  const openQuickWhatsAppModal = (item, variant = null, quantity = 1) => {
+  const openQuickWhatsAppModal = useCallback((item, variant = null, quantity = 1) => {
     setQuickOrderPayload({ item, variant, quantity });
-  };
+  }, []);
 
-  const handleOrderViaWhatsAppClick = (item) => {
-    if (!item.inStock) return;
-    if (item.variants && item.variants.length > 0) {
-      setVariantSheet({ item, mode: 'whatsapp' });
-    } else {
-      openQuickWhatsAppModal(item, null, 1);
-    }
-  };
+  const handleOrderViaWhatsAppClick = useCallback(
+    (item) => {
+      if (!item.inStock) return;
+      if (item.variants && item.variants.length > 0) {
+        setVariantSheet({ item, mode: 'whatsapp' });
+      } else {
+        openQuickWhatsAppModal(item, null, 1);
+      }
+    },
+    [openQuickWhatsAppModal]
+  );
 
   const handleVariantAdd = (item, variant, qty) => {
     addToCart(item, variant, qty);
@@ -237,157 +244,12 @@ export function CustomerStorefront({ onNavigate }) {
     [orders]
   );
 
-  const renderProductCard = (item, isOfferHighlight = false) => {
-    const pricing = getItemPricing(item);
-    const inCartQty = itemQtyInCart[item.id] || 0;
-    const itemNum = formatItemNumber(item);
-
-    return (
-      <article
-        key={`${isOfferHighlight ? 'offer-' : ''}${item.id}`}
-        className={`app-card overflow-hidden flex flex-col justify-between app-card-hover ${
-          isOfferHighlight ? 'ring-1 ring-[#FF6B00]/50' : ''
-        } ${!item.inStock ? 'opacity-55' : ''}`}
-      >
-        <div>
-          {/* 3:4 Full Photo Container */}
-          <div className="relative w-full aspect-[3/4] bg-[#0B0B0D] overflow-hidden">
-            <img
-              src={item.image}
-              alt={item.nameEn}
-              loading="lazy"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#16161A]/85 via-transparent to-black/30 pointer-events-none" />
-
-            {/* Top-left High-Contrast Item Number Pill Badge (#01–#51) */}
-            <span
-              className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg text-white text-xs font-extrabold tracking-wide shadow-lg border border-white/25"
-              style={{
-                background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
-              }}
-            >
-              {itemNum}
-            </span>
-
-            {/* Bottom-left Offer Ribbon when discounted or pinned */}
-            {item.inStock && (pricing.hasOffer || isOfferHighlight) && (
-              <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-full bg-emerald-500 text-[#0B0B0D] text-[10px] font-extrabold uppercase tracking-wide shadow-md">
-                {pricing.hasOffer ? `Save ${pricing.savedAmount} ${currency}` : 'HOT DEAL'}
-              </span>
-            )}
-
-            {/* Top-right Badge */}
-            {item.badge && item.inStock && (
-              <span
-                className={`absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-full text-[9px] font-extrabold tracking-wider uppercase shadow-md ${badgeStyles(
-                  item.badge
-                )}`}
-              >
-                {item.badge}
-              </span>
-            )}
-
-            {!item.inStock && (
-              <div className="absolute inset-0 bg-black/65 flex items-center justify-center">
-                <span className="px-3 py-1 rounded-full bg-[#16161A] border border-[#E4002B] text-white text-[10px] font-extrabold uppercase tracking-wider">
-                  Out of Stock
-                </span>
-              </div>
-            )}
-
-            {inCartQty > 0 && item.inStock && (
-              <span
-                className="absolute bottom-2.5 right-2.5 px-2.5 py-0.5 rounded-full text-white text-[10px] font-extrabold shadow-md"
-                style={{
-                  background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
-                }}
-              >
-                {inCartQty} in cart
-              </span>
-            )}
-          </div>
-
-          {/* Item Number Inline + Title + Description */}
-          <div className="p-3 pb-1.5 space-y-1">
-            <h3 className="text-[13px] sm:text-sm font-extrabold text-white leading-snug line-clamp-2">
-              <span className="text-[#FF8A00] font-extrabold mr-1">{itemNum}</span>
-              {item.nameEn}
-            </h3>
-            <p className="font-arabic text-[11px] font-bold text-[#B3B3BD] truncate">
-              {item.nameAr}
-            </p>
-            {item.description && (
-              <p className="text-[11px] text-[#B3B3BD]/85 line-clamp-2 leading-snug pt-0.5">
-                {item.description}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Offer / Deal Price + Saved Pill + Full-Width Non-Truncated Buttons */}
-        <div className="px-3 pb-3 pt-2 space-y-2.5">
-          <div className="border-t border-[#2A2A32] pt-2 space-y-1">
-            {pricing.hasVariants && (
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-[#B3B3BD]">
-                {item.variants.length} sizes • Starting at
-              </span>
-            )}
-
-            <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5">
-              <span className="text-lg sm:text-xl font-extrabold tracking-tight text-[#FF8A00]">
-                {pricing.dealPrice} <span className="text-xs font-extrabold">{currency}</span>
-              </span>
-
-              {pricing.hasOffer && (
-                <span className="text-xs sm:text-sm text-[#8E8E99] line-through font-bold">
-                  {pricing.originalPrice} {currency}
-                </span>
-              )}
-            </div>
-
-            {pricing.hasOffer && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-[10px] font-extrabold">
-                You Save {pricing.savedAmount} {currency}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <button
-              type="button"
-              disabled={!item.inStock}
-              onClick={() => handleAddToCartClick(item)}
-              className="w-full py-2 px-3 rounded-xl bg-[#0B0B0D] hover:bg-[#E4002B] text-white border border-[#E4002B] text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors active:scale-95 disabled:opacity-40 cursor-pointer whitespace-nowrap"
-            >
-              <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
-              <span>Add to Cart</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!item.inStock}
-              onClick={() => handleOrderViaWhatsAppClick(item)}
-              className="w-full py-2 px-3 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition-transform active:scale-95 disabled:opacity-40 cursor-pointer whitespace-nowrap"
-              style={{
-                background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
-              }}
-            >
-              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>WhatsApp Order</span>
-            </button>
-          </div>
-        </div>
-      </article>
-    );
-  };
-
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col items-center">
       {/* Responsive App Shell (Full Mobile Width -> Clean Centered 1160px Desktop Grid) */}
       <div className="w-full max-w-[1160px] min-h-screen bg-[#0B0B0D] relative pb-28">
-        {/* Sticky Dark Header */}
-        <header className="sticky top-0 z-30 bg-[#0B0B0D]/95 backdrop-blur-md px-4 pt-3 pb-3 border-b border-[#2A2A32]">
+        {/* Sticky Dark Header (solid surface for zero GPU blur jank) */}
+        <header className="sticky top-0 z-30 bg-[#0B0B0D]/95 px-4 pt-3 pb-3 border-b border-[#2A2A32]">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -549,7 +411,7 @@ export function CustomerStorefront({ onNavigate }) {
                     >
                       <div className="z-10 flex-1 space-y-2 min-w-0">
                         {banner.badge && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/35 backdrop-blur-xs text-[10px] font-extrabold tracking-wider uppercase border border-white/15">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/45 text-[10px] font-extrabold tracking-wider uppercase border border-white/15">
                             <Sparkles className="w-3 h-3 text-[#FF8A00]" />
                             {banner.badge}
                           </span>
@@ -568,18 +430,19 @@ export function CustomerStorefront({ onNavigate }) {
                         <button
                           type="button"
                           onClick={() => handleBannerOrderNow(banner)}
-                          className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0B0B0D] text-white font-extrabold text-xs shadow-md border border-white/20 active:scale-95 transition-transform cursor-pointer"
+                          className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0B0B0D] text-white font-extrabold text-xs border border-white/20 active:scale-95 transition-transform cursor-pointer"
                         >
                           <span>{banner.ctaText || 'Order Now'}</span>
                           <ChevronRight className="w-3.5 h-3.5 text-[#FF8A00]" />
                         </button>
                       </div>
 
-                      <div className="w-28 h-28 sm:w-40 sm:h-40 rounded-2xl overflow-hidden bg-black/25 shrink-0 shadow-lg border border-white/20">
-                        <img
+                      <div className="w-28 aspect-[3/4] sm:w-36 rounded-2xl overflow-hidden bg-neutral-900 shrink-0 border border-white/20">
+                        <MenuImage
                           src={banner.image}
                           alt={banner.titleEn}
-                          className="w-full h-full object-cover"
+                          eager={false}
+                          wrapperClassName="w-full h-full"
                         />
                       </div>
                     </div>
@@ -640,11 +503,12 @@ export function CustomerStorefront({ onNavigate }) {
                             : undefined
                         }
                       >
-                        <div className="w-full h-full rounded-full p-0.5 bg-[#0B0B0D]">
-                          <img
+                        <div className="w-full h-full rounded-full p-0.5 bg-neutral-900 overflow-hidden">
+                          <MenuImage
                             src={cat.image}
                             alt={cat.nameEn}
-                            className="w-full h-full rounded-full object-cover"
+                            eager={false}
+                            wrapperClassName="w-full h-full rounded-full"
                           />
                         </div>
                       </div>
@@ -694,7 +558,19 @@ export function CustomerStorefront({ onNavigate }) {
                 </div>
 
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-                  {topOfferItems.map((item) => renderProductCard(item, true))}
+                  {topOfferItems.map((item, idx) => (
+                    <ProductCard
+                      key={`offer-${item.id}`}
+                      item={item}
+                      isOfferHighlight
+                      eager={idx < 4}
+                      inCartQty={itemQtyInCart[item.id] || 0}
+                      brandColor={brandColor}
+                      currency={currency}
+                      onAddToCart={handleAddToCartClick}
+                      onOrderWhatsApp={handleOrderViaWhatsAppClick}
+                    />
+                  ))}
                 </div>
               </section>
             )}
@@ -738,7 +614,19 @@ export function CustomerStorefront({ onNavigate }) {
                 </div>
               ) : (
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-                  {filteredItems.map((item) => renderProductCard(item, false))}
+                  {filteredItems.map((item, idx) => (
+                    <ProductCard
+                      key={item.id}
+                      item={item}
+                      isOfferHighlight={false}
+                      eager={topOfferItems.length === 0 && idx < 4}
+                      inCartQty={itemQtyInCart[item.id] || 0}
+                      brandColor={brandColor}
+                      currency={currency}
+                      onAddToCart={handleAddToCartClick}
+                      onOrderWhatsApp={handleOrderViaWhatsAppClick}
+                    />
+                  ))}
                 </div>
               )}
             </section>
@@ -782,10 +670,11 @@ export function CustomerStorefront({ onNavigate }) {
                       {banner.ctaText || 'Order Now'}
                     </button>
                   </div>
-                  <img
+                  <MenuImage
                     src={banner.image}
                     alt={banner.titleEn}
-                    className="w-24 h-24 rounded-2xl object-cover border border-white/25 shrink-0"
+                    eager={false}
+                    wrapperClassName="w-24 aspect-[3/4] rounded-2xl border border-white/25 shrink-0"
                   />
                 </div>
               ))}
@@ -794,7 +683,19 @@ export function CustomerStorefront({ onNavigate }) {
             <div className="space-y-2.5">
               <h3 className="text-sm font-extrabold text-white">Discounted Deals & Specials</h3>
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-                {allOfferItems.map((item) => renderProductCard(item, isHotOfferItem(item)))}
+                {allOfferItems.map((item, idx) => (
+                  <ProductCard
+                    key={`tab-offer-${item.id}`}
+                    item={item}
+                    isOfferHighlight={isHotOfferItem(item)}
+                    eager={idx < 4}
+                    inCartQty={itemQtyInCart[item.id] || 0}
+                    brandColor={brandColor}
+                    currency={currency}
+                    onAddToCart={handleAddToCartClick}
+                    onOrderWhatsApp={handleOrderViaWhatsAppClick}
+                  />
+                ))}
               </div>
             </div>
           </main>
@@ -936,10 +837,10 @@ export function CustomerStorefront({ onNavigate }) {
           </div>
         )}
 
-        {/* Fixed Bottom Navigation Bar (Full mobile width, sleek centered pill dock on desktop) */}
+        {/* Fixed Bottom Navigation Bar (solid surface, zero GPU blur) */}
         <nav
           aria-label="Bottom Navigation"
-          className="fixed bottom-0 sm:bottom-3 left-1/2 -translate-x-1/2 w-full sm:max-w-[540px] z-30 bg-[#16161A]/95 backdrop-blur-md border-t sm:border border-[#2A2A32] sm:rounded-full px-2 pt-1.5 pb-2 shadow-[0_-8px_28px_rgba(0,0,0,0.65)]"
+          className="fixed bottom-0 sm:bottom-3 left-1/2 -translate-x-1/2 w-full sm:max-w-[540px] z-30 bg-[#16161A] border-t sm:border border-[#2A2A32] sm:rounded-full px-2 pt-1.5 pb-2"
         >
           <div className="grid grid-cols-5 items-end">
             <button
@@ -1014,7 +915,7 @@ export function CustomerStorefront({ onNavigate }) {
         {/* Side Drawer Navigation */}
         {drawerOpen && (
           <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex animate-fade-in"
+            className="fixed inset-0 z-50 bg-black/80 flex animate-fade-in"
             onClick={() => setDrawerOpen(false)}
           >
             <aside

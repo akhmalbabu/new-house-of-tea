@@ -20,6 +20,7 @@ import {
   generateOrderId,
 } from '../utils/whatsapp';
 import { OrderCheckoutForm, useCheckoutState } from './OrderCheckoutForm';
+import { MenuImage } from './MenuImage';
 
 export function CartDrawer({ isOpen, onClose }) {
   const {
@@ -113,7 +114,7 @@ export function CartDrawer({ isOpen, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 animate-fade-in"
       onClick={handleClose}
     >
       <div
@@ -246,10 +247,11 @@ export function CartDrawer({ isOpen, onClose }) {
                       key={item.cartKey}
                       className="app-card p-3 flex items-center gap-3"
                     >
-                      <img
+                      <MenuImage
                         src={item.image}
                         alt={item.nameEn}
-                        className="w-16 aspect-[3/4] rounded-xl object-cover shrink-0 bg-[#0B0B0D]"
+                        eager
+                        wrapperClassName="w-16 aspect-[3/4] rounded-xl shrink-0"
                       />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
