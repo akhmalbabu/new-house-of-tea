@@ -1,0 +1,945 @@
+import React, { useState, useMemo } from 'react';
+import {
+  Search,
+  Plus,
+  Minus,
+  Trash2,
+  Printer,
+  MessageCircle,
+  Save,
+  LogOut,
+  Users,
+  ClipboardList,
+  ShoppingBag,
+  ArrowLeft,
+  CreditCard,
+  Banknote,
+  CheckCircle2,
+  X,
+} from 'lucide-react';
+import { CATEGORIES } from '../data/seedData';
+import { useStore } from '../utils/storeContext';
+import { BrandLogo } from '../components/BrandLogo';
+import { VariantBottomSheet } from '../components/VariantBottomSheet';
+import {
+  buildWhatsAppOrderText,
+  buildWhatsAppUrl,
+  formatItemNumber,
+  formatOrderTimestamp,
+  generateOrderId,
+  sortItemsByNumber,
+} from '../utils/whatsapp';
+import { getItemPricing } from '../utils/pricing';
+
+export function StaffPortal({ onNavigate }) {
+  const {
+    storeSettings,
+    menuItems,
+    staffAccounts,
+    currentStaff,
+    loginStaff,
+    logoutStaff,
+    orders,
+    addOrder,
+    updateOrderStatus,
+  } = useStore();
+
+  const brandColor = storeSettings.brandColor || '#E4002B';
+  const currency = storeSettings.currency || 'DHS';
+
+  // Login state
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+
+  // POS view state
+  const [view, setView] = useState('pos'); // 'pos' | 'orders'
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [search, setSearch] = useState('');
+  const [ticket, setTicket] = useState([]);
+  const [variantItem, setVariantItem] = useState(null);
+
+  // Order metadata
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [orderType, setOrderType] = useState('Counter Pickup');
+  const [paymentMethod, setPaymentMethod] = useState('Cash');
+  const [notes, setNotes] = useState('');
+
+  // Receipt modal
+  const [receiptOrder, setReceiptOrder] = useState(null);
+  const [posToast, setPosToast] = useState('');
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    const res = loginStaff(username, password);
+    if (!res.ok) {
+      setLoginError(res.error);
+    } else {
+      setLoginError('');
+      setUsername('');
+      setPassword('');
+    }
+  };
+
+  const quickFillStaff = (u, p) => {
+    setUsername(u);
+    setPassword(p);
+    setLoginError('');
+  };
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return sortItemsByNumber(
+      menuItems.filter((item) => {
+        if (item.visible === false) return false;
+        if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
+        if (!q) return true;
+        const cleanQ = q.replace(/^#/, '');
+        const itemNum = formatItemNumber(item).toLowerCase();
+        return (
+          itemNum.includes(q) ||
+          itemNum.replace(/^#/, '').includes(cleanQ) ||
+          item.nameEn.toLowerCase().includes(q) ||
+          item.nameAr.toLowerCase().includes(q)
+        );
+      })
+    );
+  }, [menuItems, selectedCategory, search]);
+
+  const ticketTotal = useMemo(
+    () => ticket.reduce((s, item) => s + item.unitPrice * item.quantity, 0),
+    [ticket]
+  );
+
+  const ticketCount = useMemo(
+    () => ticket.reduce((s, item) => s + item.quantity, 0),
+    [ticket]
+  );
+
+  const myOrders = useMemo(() => {
+    if (!currentStaff) return [];
+    return orders.filter((o) => o.staffId === currentStaff.id);
+  }, [orders, currentStaff]);
+
+  const addTicketItem = (item, variant = null, qty = 1) => {
+    if (!item.inStock) return;
+    const variantId = variant ? variant.id : 'default';
+    const variantLabel = variant ? variant.label : '';
+    const unitPrice = variant ? Number(variant.price) : Number(item.price);
+    const cartKey = `${item.id}::${variantId}`;
+
+    setTicket((prev) => {
+      const existing = prev.find((c) => c.cartKey === cartKey);
+      if (existing) {
+        return prev.map((c) =>
+          c.cartKey === cartKey ? { ...c, quantity: c.quantity + qty } : c
+        );
+      }
+      return [
+        ...prev,
+        {
+          cartKey,
+          itemId: item.id,
+          itemNumber: formatItemNumber(item),
+          nameEn: item.nameEn,
+          nameAr: item.nameAr,
+          image: item.image,
+          variantId,
+          variantLabel,
+          unitPrice,
+          quantity: qty,
+        },
+      ];
+    });
+  };
+
+  const handleTapItem = (item) => {
+    if (!item.inStock) return;
+    if (item.variants && item.variants.length > 0) {
+      setVariantItem(item);
+    } else {
+      addTicketItem(item, null, 1);
+    }
+  };
+
+  const updateTicketQty = (cartKey, delta) => {
+    setTicket((prev) =>
+      prev
+        .map((c) =>
+          c.cartKey === cartKey ? { ...c, quantity: c.quantity + delta } : c
+        )
+        .filter((c) => c.quantity > 0)
+    );
+  };
+
+  const showNotice = (msg) => {
+    setPosToast(msg);
+    setTimeout(() => setPosToast(''), 2400);
+  };
+
+  const createPosOrder = (mode = 'save') => {
+    if (ticket.length === 0 || !currentStaff) return;
+
+    const orderId = generateOrderId();
+    const timestamp = formatOrderTimestamp();
+
+    const newOrder = {
+      orderId,
+      createdAt: new Date().toISOString(),
+      timestamp,
+      source: 'staff',
+      staffId: currentStaff.id,
+      staffUsername: currentStaff.username,
+      staffName: currentStaff.name,
+      customerName: customerName.trim() || 'Counter Guest',
+      customerPhone: customerPhone.trim(),
+      orderType,
+      paymentMethod,
+      notes: notes.trim(),
+      items: ticket.map((t) => ({ ...t })),
+      subtotal: ticketTotal,
+      deliveryFee: 0,
+      total: ticketTotal,
+      status: 'Preparing',
+    };
+
+    addOrder(newOrder);
+
+    setTicket([]);
+    setCustomerName('');
+    setCustomerPhone('');
+    setNotes('');
+
+    if (mode === 'whatsapp') {
+      const msg = buildWhatsAppOrderText({
+        ...newOrder,
+        storeName: storeSettings.nameEn,
+        currency,
+      });
+      window.open(buildWhatsAppUrl(storeSettings.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
+      showNotice(`Order #${orderId} saved & opened in WhatsApp`);
+    } else if (mode === 'print') {
+      setReceiptOrder(newOrder);
+    } else {
+      showNotice(`Order #${orderId} saved (${newOrder.total} ${currency})`);
+    }
+  };
+
+  // ================= LOGIN VIEW =================
+  if (!currentStaff) {
+    return (
+      <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-[420px] space-y-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#B3B3BD] hover:text-white cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to Customer Storefront</span>
+          </button>
+
+          <div className="app-card p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <BrandLogo
+                brandColor={brandColor}
+                storeName={storeSettings.nameEn}
+                nameAr={storeSettings.shortNameAr}
+              />
+              <span
+                className="px-2.5 py-1 rounded-full text-[11px] font-extrabold text-white"
+                style={{
+                  background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
+                }}
+              >
+                STAFF POS
+              </span>
+            </div>
+
+            <div>
+              <h1 className="text-xl font-extrabold text-white">
+                Sales Staff Sign In
+              </h1>
+              <p className="text-xs text-[#B3B3BD] mt-0.5">
+                Sign in with your individual staff credentials to take counter & phone orders.
+              </p>
+            </div>
+
+            <form onSubmit={handleLogin} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#B3B3BD] mb-1">
+                  Staff Username
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="e.g. staff1"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#B3B3BD] mb-1">
+                  Password / PIN
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+
+              {loginError && (
+                <p className="text-xs font-bold text-[#FF8A00] bg-[#E4002B]/20 border border-[#E4002B]/40 px-3 py-2 rounded-xl">
+                  {loginError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                className="w-full py-3 rounded-full text-white font-extrabold text-sm shadow-lg cursor-pointer"
+                style={{
+                  background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
+                }}
+              >
+                Sign In to Staff POS
+              </button>
+            </form>
+
+            {/* Pre-seeded Staff Quick Fill */}
+            <div className="pt-3 border-t border-[#2A2A32] space-y-2">
+              <p className="text-[11px] font-bold text-[#B3B3BD]">
+                Quick Demo Accounts (click to fill):
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {staffAccounts.slice(0, 4).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => quickFillStaff(s.username, s.password)}
+                    className="px-2.5 py-1.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00]/60 text-[11px] font-bold text-white cursor-pointer"
+                  >
+                    {s.username} / {s.password} {!s.active ? '(Inactive)' : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ================= AUTHENTICATED POS PORTAL =================
+  return (
+    <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col">
+      {/* Top Staff POS Bar */}
+      <header className="sticky top-0 z-30 bg-[#16161A]/95 backdrop-blur-md border-b border-[#2A2A32] px-4 py-3">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate('/')}
+              className="w-9 h-9 rounded-full bg-[#0B0B0D] border border-[#2A2A32] flex items-center justify-center text-white hover:border-[#FF6B00] cursor-pointer"
+              title="Public Storefront"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <BrandLogo
+              brandColor={brandColor}
+              storeName="Staff Sales POS"
+              nameAr={`${currentStaff.name} (@${currentStaff.username})`}
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex bg-[#0B0B0D] p-1 rounded-full border border-[#2A2A32]">
+              <button
+                type="button"
+                onClick={() => setView('pos')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                  view === 'pos' ? 'bg-[#16161A] text-white border border-[#FF6B00]/50' : 'text-[#B3B3BD]'
+                }`}
+              >
+                <ShoppingBag className="w-3.5 h-3.5 text-[#FF8A00]" />
+                <span>New Order</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('orders')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                  view === 'orders' ? 'bg-[#16161A] text-white border border-[#FF6B00]/50' : 'text-[#B3B3BD]'
+                }`}
+              >
+                <ClipboardList className="w-3.5 h-3.5 text-[#FF8A00]" />
+                <span>My Orders ({myOrders.length})</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={logoutStaff}
+              className="px-3 py-2 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#E4002B] text-xs font-bold text-white hover:text-[#FF8A00] flex items-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {posToast && (
+        <div className="fixed top-16 right-4 z-50 px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          <span>{posToast}</span>
+        </div>
+      )}
+
+      {view === 'pos' ? (
+        <div className="max-w-7xl w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
+          {/* Left: Fast Catalog Grid */}
+          <div className="lg:col-span-7 xl:col-span-8 space-y-3">
+            <div className="app-card p-3 space-y-2.5">
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#B3B3BD] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Instant POS search: item #01–#51, English or Arabic name..."
+                  className="w-full pl-10 pr-8 py-2.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#B3B3BD] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {CATEGORIES.map((c) => {
+                  const active = selectedCategory === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelectedCategory(c.id)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
+                        active
+                          ? 'text-white'
+                          : 'bg-[#0B0B0D] border border-[#2A2A32] text-[#B3B3BD] hover:text-white'
+                      }`}
+                      style={
+                        active
+                          ? { background: `linear-gradient(135deg, ${brandColor}, #FF6B00)` }
+                          : undefined
+                      }
+                    >
+                      {c.nameEn}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Rapid Tap Product Tiles */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
+              {filteredItems.map((item) => {
+                const pricing = getItemPricing(item);
+                const itemNum = formatItemNumber(item);
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={!item.inStock}
+                    onClick={() => handleTapItem(item)}
+                    className={`app-card p-2.5 text-left flex flex-col justify-between gap-2 transition-all active:scale-97 cursor-pointer ${
+                      !item.inStock
+                        ? 'opacity-45 cursor-not-allowed'
+                        : 'hover:border-[#FF6B00]/60'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <img
+                        src={item.image}
+                        alt={item.nameEn}
+                        className="w-12 aspect-[3/4] rounded-xl object-cover shrink-0 bg-[#0B0B0D]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="inline-block text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-[#FF8A00]/15 border border-[#FF8A00]/45 text-[#FF8A00]">
+                          {itemNum}
+                        </span>
+                        <p className="text-xs font-extrabold text-white line-clamp-2 mt-0.5 leading-tight">
+                          {item.nameEn}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1.5 border-t border-[#2A2A32]">
+                      <div className="flex items-baseline gap-1.5 flex-wrap">
+                        <span className="text-sm font-extrabold text-[#FF8A00]">
+                          {pricing.hasVariants ? 'From ' : ''}
+                          {pricing.dealPrice} {currency}
+                        </span>
+                        {pricing.hasOffer && (
+                          <span className="text-[10px] text-[#8E8E99] line-through font-bold">
+                            {pricing.originalPrice}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className="w-6 h-6 rounded-full text-white flex items-center justify-center text-xs shrink-0"
+                        style={
+                          item.inStock
+                            ? { background: `linear-gradient(135deg, ${brandColor}, #FF6B00)` }
+                            : { backgroundColor: '#2A2A32' }
+                        }
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: POS Ticket & Checkout */}
+          <div className="lg:col-span-5 xl:col-span-4">
+            <div className="app-card p-4 space-y-3.5 lg:sticky lg:top-20">
+              <div className="flex items-center justify-between border-b border-[#2A2A32] pb-2.5">
+                <div>
+                  <h2 className="text-sm font-extrabold text-white">
+                    Current Order Ticket
+                  </h2>
+                  <p className="text-[11px] text-[#B3B3BD]">
+                    {ticketCount} items • Staff: {currentStaff.name}
+                  </p>
+                </div>
+                {ticket.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTicket([])}
+                    className="text-xs font-bold text-[#FF8A00] hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {/* Ticket Lines */}
+              <div className="max-h-[260px] overflow-y-auto space-y-2 pr-1">
+                {ticket.length === 0 ? (
+                  <p className="text-xs text-[#B3B3BD] text-center py-6 bg-[#0B0B0D] border border-[#2A2A32] rounded-2xl">
+                    Tap any menu item to add to ticket
+                  </p>
+                ) : (
+                  ticket.map((item) => {
+                    const itemNum = formatItemNumber(item);
+                    return (
+                      <div
+                        key={item.cartKey}
+                        className="p-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-extrabold text-white truncate">
+                            <span className="text-[#FF8A00] mr-1">[{itemNum}]</span>
+                            {item.nameEn}
+                          </p>
+                          {item.variantLabel && (
+                            <p className="text-[10px] font-semibold text-[#B3B3BD] truncate">
+                              {item.variantLabel}
+                            </p>
+                          )}
+                          <p className="text-xs font-extrabold text-[#FF8A00] mt-0.5">
+                            {item.unitPrice * item.quantity} {currency}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updateTicketQty(item.cartKey, -1)}
+                            className="w-6 h-6 rounded-full bg-[#16161A] border border-[#2A2A32] text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="w-5 text-center text-xs font-extrabold text-white">
+                            {item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateTicketQty(item.cartKey, 1)}
+                            className="w-6 h-6 rounded-full bg-[#16161A] border border-[#2A2A32] text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateTicketQty(item.cartKey, -item.quantity)}
+                            className="w-6 h-6 rounded-full text-[#B3B3BD] hover:text-[#E4002B] flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Customer & Payment Fields */}
+              <div className="space-y-2.5 pt-2 border-t border-[#2A2A32]">
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    placeholder="Customer Name"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                  />
+                  <input
+                    type="tel"
+                    placeholder="Phone Number"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={orderType}
+                    onChange={(e) => setOrderType(e.target.value)}
+                    className="px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs font-bold text-white focus:outline-none"
+                  >
+                    <option value="Counter Pickup">Counter Pickup</option>
+                    <option value="Phone Delivery">Phone Delivery</option>
+                    <option value="Dine-In">Dine-In</option>
+                  </select>
+
+                  <div className="grid grid-cols-2 gap-1 bg-[#0B0B0D] p-1 rounded-xl border border-[#2A2A32]">
+                    {[
+                      { id: 'Cash', icon: Banknote },
+                      { id: 'Card', icon: CreditCard },
+                    ].map((pm) => {
+                      const Icon = pm.icon;
+                      const active = paymentMethod === pm.id;
+                      return (
+                        <button
+                          key={pm.id}
+                          type="button"
+                          onClick={() => setPaymentMethod(pm.id)}
+                          className={`py-1 rounded-lg text-[11px] font-extrabold flex items-center justify-center gap-1 cursor-pointer ${
+                            active
+                              ? 'bg-[#16161A] text-[#FF8A00] border border-[#FF6B00]/40'
+                              : 'text-[#B3B3BD]'
+                          }`}
+                        >
+                          <Icon className="w-3 h-3" />
+                          <span>{pm.id}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  placeholder="Order Notes / Kitchen Remarks..."
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+
+              {/* Total & Actions */}
+              <div className="pt-2 border-t border-[#2A2A32] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#B3B3BD]">Total Amount</span>
+                  <span className="text-xl font-extrabold text-[#FF8A00]">
+                    {ticketTotal} {currency}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={ticket.length === 0}
+                  onClick={() => createPosOrder('save')}
+                  className="w-full py-3 rounded-full text-white font-extrabold text-xs flex items-center justify-center gap-2 shadow-lg disabled:opacity-40 cursor-pointer"
+                  style={{
+                    background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
+                  }}
+                >
+                  <Save className="w-4 h-4" />
+                  <span>Save Order to Log</span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={ticket.length === 0}
+                    onClick={() => createPosOrder('whatsapp')}
+                    className="py-2.5 px-3 rounded-full bg-[#0B0B0D] border border-[#FF6B00]/60 hover:bg-[#FF6B00]/20 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 text-[#FF8A00]" />
+                    <span>WhatsApp</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={ticket.length === 0}
+                    onClick={() => createPosOrder('print')}
+                    className="py-2.5 px-3 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-white/40 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Print Receipt</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* MY STAFF ORDERS VIEW */
+        <div className="max-w-5xl w-full mx-auto p-4 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-extrabold text-white">
+                Orders by {currentStaff.name}
+              </h2>
+              <p className="text-xs text-[#B3B3BD]">
+                Showing only orders logged under @{currentStaff.username}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setView('pos')}
+              className="px-4 py-2 rounded-full text-white text-xs font-extrabold cursor-pointer"
+              style={{
+                background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
+              }}
+            >
+              + New Order
+            </button>
+          </div>
+
+          {myOrders.length === 0 ? (
+            <div className="app-card p-8 text-center space-y-2">
+              <Users className="w-8 h-8 mx-auto text-[#B3B3BD]" />
+              <p className="text-sm font-extrabold text-white">No orders logged yet</p>
+              <p className="text-xs text-[#B3B3BD]">
+                Orders you create in the POS tab will appear here immediately.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {myOrders.map((ord) => (
+                <div key={ord.orderId} className="app-card p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-sm font-extrabold text-white">
+                        #{ord.orderId}
+                      </span>
+                      <p className="text-[11px] text-[#B3B3BD]">{ord.timestamp}</p>
+                    </div>
+                    <select
+                      value={ord.status}
+                      onChange={(e) => updateOrderStatus(ord.orderId, e.target.value)}
+                      className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white"
+                    >
+                      <option value="Preparing">Preparing</option>
+                      <option value="Ready">Ready</option>
+                      <option value="Completed">Completed</option>
+                    </select>
+                  </div>
+
+                  <div className="text-xs text-[#B3B3BD] space-y-0.5">
+                    <p>
+                      <span className="font-bold text-white">Customer:</span> {ord.customerName}{' '}
+                      {ord.customerPhone ? `(${ord.customerPhone})` : ''}
+                    </p>
+                    <p>
+                      <span className="font-bold text-white">Type:</span> {ord.orderType} •{' '}
+                      <span className="font-bold text-white">{ord.paymentMethod}</span>
+                    </p>
+                  </div>
+
+                  <div className="bg-[#0B0B0D] border border-[#2A2A32] p-2.5 rounded-xl space-y-1 text-xs">
+                    {ord.items.map((it, idx) => (
+                      <div key={idx} className="flex justify-between">
+                        <span className="text-white">
+                          {it.quantity}x{' '}
+                          <span className="text-[#FF8A00] font-bold">
+                            [{formatItemNumber(it)}]
+                          </span>{' '}
+                          {it.nameEn}
+                          {it.variantLabel ? ` (${it.variantLabel})` : ''}
+                        </span>
+                        <span className="font-bold text-[#FF8A00]">
+                          {it.unitPrice * it.quantity} {currency}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-sm font-extrabold text-[#FF8A00]">
+                      Total: {ord.total} {currency}
+                    </span>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setReceiptOrder(ord)}
+                        className="px-3 py-1.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Receipt</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const msg = buildWhatsAppOrderText({
+                            ...ord,
+                            storeName: storeSettings.nameEn,
+                            currency,
+                          });
+                          window.open(buildWhatsAppUrl(storeSettings.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
+                        }}
+                        className="px-3 py-1.5 rounded-full text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        style={{
+                          background: `linear-gradient(135deg, ${brandColor}, #FF6B00)`,
+                        }}
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Variant Selector for POS */}
+      <VariantBottomSheet
+        item={variantItem}
+        currency={currency}
+        brandColor={brandColor}
+        onClose={() => setVariantItem(null)}
+        onAdd={(item, variant, qty) => addTicketItem(item, variant, qty)}
+      />
+
+      {/* Clean Printable Receipt Modal (keeps thermal print white/black) */}
+      {receiptOrder && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setReceiptOrder(null)}
+        >
+          <div
+            className="bg-white rounded-[20px] max-w-[360px] w-full p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div id="printable-receipt" className="space-y-3 text-xs text-[#1A1615]">
+              <div className="text-center border-b border-dashed border-gray-300 pb-2.5">
+                <p className="font-extrabold text-sm uppercase">{storeSettings.nameEn}</p>
+                <p className="font-arabic font-bold text-xs">{storeSettings.nameAr}</p>
+                <p className="text-[10px] text-gray-600 mt-0.5">{storeSettings.address}</p>
+                <p className="text-[10px] text-gray-600">
+                  Tel: {storeSettings.displayPhone} / {storeSettings.landline}
+                </p>
+              </div>
+
+              <div className="space-y-0.5 text-[11px]">
+                <div className="flex justify-between">
+                  <span className="font-bold">Order ID:</span>
+                  <span>#{receiptOrder.orderId}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="font-bold">Date:</span>
+                  <span>{receiptOrder.timestamp}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="font-bold">Customer:</span>
+                  <span>{receiptOrder.customerName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="font-bold">Type / Pay:</span>
+                  <span>
+                    {receiptOrder.orderType} • {receiptOrder.paymentMethod}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="font-bold">Staff:</span>
+                  <span>{receiptOrder.staffName}</span>
+                </div>
+              </div>
+
+              <div className="border-y border-dashed border-gray-300 py-2 space-y-1">
+                {receiptOrder.items.map((it, idx) => (
+                  <div key={idx} className="flex justify-between gap-2">
+                    <span>
+                      {it.quantity}x [{formatItemNumber(it)}] {it.nameEn}
+                      {it.variantLabel ? ` (${it.variantLabel})` : ''}
+                    </span>
+                    <span className="font-bold shrink-0">
+                      {it.unitPrice * it.quantity} {currency}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex justify-between text-sm font-extrabold">
+                <span>TOTAL</span>
+                <span>
+                  {receiptOrder.total} {currency}
+                </span>
+              </div>
+
+              {receiptOrder.notes && (
+                <p className="text-[11px] text-gray-700">Notes: {receiptOrder.notes}</p>
+              )}
+
+              <p className="text-center text-[10px] text-gray-500 pt-1">
+                Thank you for ordering from {storeSettings.nameEn}!
+              </p>
+            </div>
+
+            <div className="flex gap-2 print:hidden">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="flex-1 py-2.5 rounded-full text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  background: `linear-gradient(135deg, ${brandColor}, #FF6B00)`,
+                }}
+              >
+                <Printer className="w-4 h-4" />
+                <span>Print Now</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setReceiptOrder(null)}
+                className="px-4 py-2.5 rounded-full bg-gray-100 text-[#1A1615] font-bold text-xs cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
