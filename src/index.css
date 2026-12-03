@@ -121,27 +121,70 @@ body {
   animation: slideRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Print receipt styles for Staff POS */
+/* Thermal POS receipt print styles (80mm roll) */
+@page {
+  size: 80mm auto;
+  margin: 0mm;
+}
+
 @media print {
+  html,
   body {
-    background: #fff !important;
-    color: #000 !important;
+    width: 80mm !important;
+    max-width: 80mm !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 2mm 3mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: Arial, Helvetica, sans-serif !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
-  body * {
-    visibility: hidden;
+
+  #root,
+  #root > div {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+    display: block !important;
   }
-  #printable-receipt,
-  #printable-receipt * {
-    visibility: visible;
+
+  .no-print {
+    display: none !important;
   }
-  #printable-receipt {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    max-width: 320px;
-    padding: 12px;
-    background: #fff;
-    color: #000;
+
+  #thermal-receipt,
+  #thermal-receipt * {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #000000 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    visibility: visible !important;
+  }
+
+  #thermal-receipt {
+    width: 100% !important;
+    max-width: 74mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    font-family: Arial, Helvetica, sans-serif !important;
+    line-height: 1.3 !important;
+  }
+
+  #thermal-receipt .thermal-logo {
+    width: 68px !important;
+    height: auto !important;
+    object-fit: contain !important;
+    filter: grayscale(100%) contrast(260%) brightness(80%) !important;
   }
 }

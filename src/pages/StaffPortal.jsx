@@ -23,6 +23,7 @@ import { auth } from '../firebase';
 import { BrandLogo } from '../components/BrandLogo';
 import { VariantBottomSheet } from '../components/VariantBottomSheet';
 import { MenuImage } from '../components/MenuImage';
+import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
 import {
   buildWhatsAppOrderText,
   buildWhatsAppUrl,
@@ -66,6 +67,7 @@ export function StaffPortal({ onNavigate }) {
   const [customerPhone, setCustomerPhone] = useState('');
   const [orderType, setOrderType] = useState('Counter Pickup');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
+  const [cashPaid, setCashPaid] = useState('');
   const [notes, setNotes] = useState('');
 
   const [receiptOrder, setReceiptOrder] = useState(null);
@@ -248,9 +250,11 @@ export function StaffPortal({ onNavigate }) {
       }
 
       const savedOrder = saveRes.order || payload;
+      const cashPaidValue = paymentMethod === 'Cash' ? toSafeNumber(cashPaid, 0) : 0;
       setTicket([]);
       setCustomerName('');
       setCustomerPhone('');
+      setCashPaid('');
       setNotes('');
 
       if (mode === 'whatsapp') {
@@ -268,7 +272,10 @@ export function StaffPortal({ onNavigate }) {
         window.open(buildWhatsAppUrl(storeSettings.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
         showNotice(`Order #${orderId} saved & opened in WhatsApp`);
       } else if (mode === 'print') {
-        setReceiptOrder({ ...savedOrder, timestamp: formatOrderTimestamp() });
+        setReceiptOrder({
+          ...savedOrder,
+          ...(cashPaidValue > 0 ? { cashPaid: cashPaidValue } : {}),
+        });
       } else {
         showNotice(`Order #${orderId} saved (${totalValue} ${currency})`);
       }
@@ -392,7 +399,7 @@ export function StaffPortal({ onNavigate }) {
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col">
       {/* Top Staff POS Bar */}
-      <header className="sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3">
+      <header className="no-print sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -450,7 +457,7 @@ export function StaffPortal({ onNavigate }) {
       </header>
 
       {cloudError && (
-        <div className="max-w-7xl w-full mx-auto px-4 pt-3">
+        <div className="no-print max-w-7xl w-full mx-auto px-4 pt-3">
           <div className="app-card px-4 py-2.5 border border-[#E4002B]/50 text-xs text-[#FFB0B0]">
             Firestore: {cloudError}
           </div>
@@ -458,14 +465,14 @@ export function StaffPortal({ onNavigate }) {
       )}
 
       {posToast && (
-        <div className="fixed top-16 right-4 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
+        <div className="no-print fixed top-16 right-4 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="truncate">{posToast}</span>
         </div>
       )}
 
       {view === 'pos' ? (
-        <div className="max-w-7xl w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
+        <div className="no-print max-w-7xl w-full mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
           {/* Left: Fast Catalog Grid */}
           <div className="lg:col-span-7 xl:col-span-8 space-y-3">
             <div className="app-card p-3 space-y-2.5">
@@ -740,6 +747,25 @@ export function StaffPortal({ onNavigate }) {
                   </div>
                 </div>
 
+                {paymentMethod === 'Cash' && ticket.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="Cash Paid (Optional)"
+                      value={cashPaid}
+                      onChange={(e) => setCashPaid(e.target.value)}
+                      className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                    />
+                    {toSafeNumber(cashPaid, 0) >= ticketTotal && (
+                      <span className="text-[11px] font-bold text-emerald-400 shrink-0">
+                        Bal: {roundCurrency(toSafeNumber(cashPaid, 0) - ticketTotal)} {currency}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <input
                   type="text"
                   placeholder="Order Notes / Kitchen Remarks..."
@@ -803,7 +829,7 @@ export function StaffPortal({ onNavigate }) {
         </div>
       ) : (
         /* LIVE ORDERS VIEW (CUSTOMER + STAFF POS) */
-        <div className="max-w-5xl w-full mx-auto p-4 space-y-4">
+        <div className="no-print max-w-5xl w-full mx-auto p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-extrabold text-white">
@@ -996,112 +1022,13 @@ export function StaffPortal({ onNavigate }) {
         onAdd={(item, variant, qty) => addTicketItem(item, variant, qty)}
       />
 
-      {/* Clean Printable Receipt Modal (keeps thermal print white/black) */}
-      {receiptOrder && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-          onClick={() => setReceiptOrder(null)}
-        >
-          <div
-            className="bg-white rounded-[20px] max-w-[360px] w-full p-5 space-y-4 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div id="printable-receipt" className="space-y-3 text-xs text-[#1A1615]">
-              <div className="text-center border-b border-dashed border-gray-300 pb-2.5">
-                <p className="font-extrabold text-sm uppercase">{storeSettings.nameEn}</p>
-                <p dir="rtl" className="font-arabic font-bold text-xs">{storeSettings.nameAr}</p>
-                <p className="text-[10px] text-gray-600 mt-0.5">{storeSettings.address}</p>
-                {storeSettings.addressAr && (
-                  <p dir="rtl" className="font-arabic text-[10px] text-gray-600">
-                    {storeSettings.addressAr}
-                  </p>
-                )}
-                <p className="text-[10px] text-gray-600">
-                  Tel: {storeSettings.displayPhone} / {storeSettings.landline}
-                </p>
-                {storeSettings.instagram?.trim() && (
-                  <p className="text-[10px] text-gray-600">IG: {storeSettings.instagram}</p>
-                )}
-              </div>
-
-              <div className="space-y-0.5 text-[11px]">
-                <div className="flex justify-between">
-                  <span className="font-bold">Order ID:</span>
-                  <span>#{receiptOrder.orderId}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="font-bold">Date:</span>
-                  <span>{receiptOrder.timestamp}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="font-bold">Customer:</span>
-                  <span>{receiptOrder.customerName}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="font-bold">Type / Pay:</span>
-                  <span>
-                    {receiptOrder.orderType} • {receiptOrder.paymentMethod}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="font-bold">Staff:</span>
-                  <span>{receiptOrder.staffName || 'Customer WhatsApp'}</span>
-                </div>
-              </div>
-
-              <div className="border-y border-dashed border-gray-300 py-2 space-y-1">
-                {receiptOrder.items.map((it, idx) => (
-                  <div key={idx} className="flex justify-between gap-2">
-                    <span>
-                      {it.quantity}x [{formatItemNumber(it)}] {it.nameEn}
-                      {it.variantLabel ? ` (${it.variantLabel})` : ''}
-                    </span>
-                    <span className="font-bold shrink-0">
-                      {it.unitPrice * it.quantity} {currency}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex justify-between text-sm font-extrabold">
-                <span>TOTAL</span>
-                <span>
-                  {receiptOrder.total} {currency}
-                </span>
-              </div>
-
-              {receiptOrder.notes && (
-                <p className="text-[11px] text-gray-700">Notes: {receiptOrder.notes}</p>
-              )}
-
-              <p className="text-center text-[10px] text-gray-500 pt-1">
-                Thank you for ordering from {storeSettings.nameEn}!
-              </p>
-            </div>
-
-            <div className="flex gap-2 print:hidden">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="flex-1 py-2.5 rounded-full text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                style={{
-                  background: `linear-gradient(135deg, ${brandColor}, #FF6B00)`,
-                }}
-              >
-                <Printer className="w-4 h-4" />
-                <span>Print Now</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setReceiptOrder(null)}
-                className="px-4 py-2.5 rounded-full bg-gray-100 text-[#1A1615] font-bold text-xs cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* 80mm Thermal Receipt Modal */}
+      <ThermalReceiptModal
+        order={receiptOrder}
+        storeSettings={storeSettings}
+        brandColor={brandColor}
+        onClose={() => setReceiptOrder(null)}
+      />
     </div>
   );
 }

@@ -18,11 +18,13 @@ import {
   UtensilsCrossed,
   Save,
   Flame,
+  Printer,
 } from 'lucide-react';
 import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { MenuImage } from '../components/MenuImage';
+import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
 import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
 
@@ -122,6 +124,7 @@ export function AdminPortal({ onNavigate }) {
 
   const [orderStaffFilter, setOrderStaffFilter] = useState('all');
   const [settingsDraft, setSettingsDraft] = useState(storeSettings);
+  const [receiptOrder, setReceiptOrder] = useState(null);
   const toastTimerRef = useRef(null);
 
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
@@ -439,7 +442,7 @@ export function AdminPortal({ onNavigate }) {
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white pb-12">
       {/* Top Admin Header */}
-      <header className="sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3">
+      <header className="no-print sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -515,7 +518,7 @@ export function AdminPortal({ onNavigate }) {
       </header>
 
       {cloudError && (
-        <div className="max-w-6xl mx-auto px-4 pt-4">
+        <div className="no-print max-w-6xl mx-auto px-4 pt-4">
           <div className="app-card px-4 py-3 border border-[#E4002B]/50 text-xs text-[#FFB0B0]">
             Firestore: {cloudError}
           </div>
@@ -523,13 +526,13 @@ export function AdminPortal({ onNavigate }) {
       )}
 
       {toast && (
-        <div className="fixed bottom-5 right-4 sm:right-5 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
+        <div className="no-print fixed bottom-5 right-4 sm:right-5 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="truncate">{toast}</span>
         </div>
       )}
 
-      <main className="max-w-6xl mx-auto p-4 space-y-4">
+      <main className="no-print max-w-6xl mx-auto p-4 space-y-4">
         {/* ================= TAB 1: MENU EDITOR ================= */}
         {activeTab === 'menu' && (
           <div className="space-y-4">
@@ -1088,9 +1091,19 @@ export function AdminPortal({ onNavigate }) {
 
                     <div className="flex items-center justify-between text-xs pt-1">
                       <span className="text-[#B3B3BD]">{ord.paymentMethod}</span>
-                      <span className="text-sm font-extrabold text-[#FF8A00]">
-                        {ord.total} {currency}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-extrabold text-[#FF8A00]">
+                          {ord.total} {currency}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReceiptOrder(ord)}
+                          className="px-2.5 py-1 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Printer className="w-3 h-3" />
+                          <span>Receipt</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1836,6 +1849,13 @@ export function AdminPortal({ onNavigate }) {
           </form>
         </div>
       )}
+      {/* 80mm Thermal Receipt Modal */}
+      <ThermalReceiptModal
+        order={receiptOrder}
+        storeSettings={storeSettings}
+        brandColor={brandColor}
+        onClose={() => setReceiptOrder(null)}
+      />
     </div>
   );
 }
