@@ -36,33 +36,57 @@ export function sortItemsByNumber(items) {
   return [...items].sort((a, b) => parseItemNumberValue(a) - parseItemNumberValue(b));
 }
 
+function safeMoney(value, fallback = 0) {
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.round(num * 100) / 100 : fallback;
+}
+
 export function buildWhatsAppOrderText({
   orderId,
   storeName,
+  storeNameAr,
+  storePhone,
+  storeLandline,
+  storeAddress,
+  storeInstagram,
   customerName,
   customerPhone,
   orderType = 'Delivery',
   address,
   landmark,
   notes,
-  items,
+  items = [],
   subtotal,
   deliveryFee = 0,
   total,
   currency = 'DHS',
 }) {
   const isDelivery = orderType === 'Delivery' || orderType === 'Phone Delivery';
-  const typeDisplay = isDelivery ? '🛵 DELIVERY ORDER' : '🛍️ PICKUP ORDER';
+  const isDineIn = orderType === 'Dine-In';
+  const typeDisplay = isDelivery
+    ? '🛵 DELIVERY ORDER'
+    : isDineIn
+      ? '🍽️ DINE-IN ORDER'
+      : '🛍️ PICKUP ORDER';
+  const computedSubtotal = items.reduce(
+    (s, it) => s + safeMoney(it.unitPrice) * Math.max(1, safeMoney(it.quantity, 1)),
+    0
+  );
   const cleanSubtotal =
-    subtotal !== undefined
-      ? Number(subtotal)
-      : items.reduce((s, it) => s + Number(it.unitPrice) * Number(it.quantity), 0);
-  const cleanDeliveryFee = isDelivery ? Number(deliveryFee || 0) : 0;
-  const cleanTotal = total !== undefined ? Number(total) : cleanSubtotal + cleanDeliveryFee;
+    subtotal !== undefined ? safeMoney(subtotal) : safeMoney(computedSubtotal);
+  const cleanDeliveryFee = isDelivery ? safeMoney(deliveryFee, 0) : 0;
+  const cleanTotal =
+    total !== undefined ? safeMoney(total) : safeMoney(cleanSubtotal + cleanDeliveryFee);
 
   const lines = [];
   lines.push(`${(storeName || 'NEW HOUSE OF TEA CAFETERIA').toUpperCase()} 🍽️`);
-  lines.push('كافتيريا نيو هوس اوف تي - رأس الخيمة');
+  lines.push(storeNameAr || 'كافتيريا نيو هوس اوف تي');
+  lines.push(
+    `📍 ${storeAddress || 'Opp. Al Naeem Mall / Carrefour, Al Dhait Airport Road, Ras Al Khaimah'}`
+  );
+  lines.push(
+    `📞 ${storePhone || '056-319 3914'} / ${storeLandline || '07-235 9914'} | IG: ${storeInstagram || '@newhouseoftea_rak'}`
+  );
   lines.push('━━━━━━━━━━━━━━━━━━━━');
   lines.push(`ORDER ID: #${orderId}`);
   lines.push(`TYPE: ${typeDisplay}`);
@@ -72,9 +96,10 @@ export function buildWhatsAppOrderText({
   items.forEach((item, index) => {
     const itemNum = formatItemNumber(item);
     const variantStr = item.variantLabel ? ` (${item.variantLabel})` : '';
-    const lineTotal = Number(item.unitPrice) * Number(item.quantity);
+    const qty = Math.max(1, safeMoney(item.quantity, 1));
+    const lineTotal = safeMoney(safeMoney(item.unitPrice) * qty);
     lines.push(
-      `${index + 1}. [${itemNum}] ${item.nameEn}${variantStr} x${item.quantity} = ${lineTotal} ${currency}`
+      `${index + 1}. [${itemNum}] ${item.nameEn}${variantStr} x${qty} = ${lineTotal} ${currency}`
     );
   });
 
@@ -87,7 +112,9 @@ export function buildWhatsAppOrderText({
   lines.push('👤 CUSTOMER DETAILS:');
   lines.push(`• Name: ${customerName?.trim() || 'Guest'}`);
   lines.push(`• Phone: ${customerPhone?.trim() || 'N/A'}`);
-  lines.push(`• Address: ${isDelivery ? address?.trim() || 'N/A' : 'Store Pickup'}`);
+  lines.push(
+    `• Address: ${isDelivery ? address?.trim() || 'N/A' : isDineIn ? 'Dine-In' : 'Store Pickup'}`
+  );
   lines.push(`• Landmark: ${isDelivery && landmark?.trim() ? landmark.trim() : 'N/A'}`);
   lines.push(`• Special Notes: ${notes?.trim() || 'None'}`);
 

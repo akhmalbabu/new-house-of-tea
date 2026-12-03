@@ -31,12 +31,14 @@ body {
   color: #FFFFFF;
   font-family: var(--font-sans);
   overscroll-behavior-y: contain;
+  overflow-x: clip;
   color-scheme: dark;
 }
 
 .font-arabic {
   font-family: var(--font-arabic);
   direction: rtl;
+  unicode-bidi: isolate;
 }
 
 /* Dark elevated charcoal card & lightweight GPU-friendly surface utilities */

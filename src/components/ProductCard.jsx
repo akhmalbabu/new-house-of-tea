@@ -103,7 +103,7 @@ export const ProductCard = memo(function ProductCard({
             <span className="text-[#FF8A00] font-extrabold mr-1">{itemNum}</span>
             {item.nameEn}
           </h3>
-          <p className="font-arabic text-[11px] font-bold text-[#B3B3BD] truncate">
+          <p dir="rtl" className="font-arabic text-[11px] font-bold text-[#B3B3BD] truncate text-right">
             {item.nameAr}
           </p>
           {item.description && (
@@ -147,7 +147,7 @@ export const ProductCard = memo(function ProductCard({
             type="button"
             disabled={!item.inStock}
             onClick={() => onAddToCart(item)}
-            className="w-full py-2 px-3 rounded-xl bg-[#0B0B0D] hover:bg-[#E4002B] text-white border border-[#E4002B] text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors active:scale-95 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            className="w-full py-2 px-2 sm:px-3 rounded-xl bg-[#0B0B0D] hover:bg-[#E4002B] text-white border border-[#E4002B] text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors active:scale-95 disabled:opacity-40 cursor-pointer whitespace-nowrap"
           >
             <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
             <span>Add to Cart</span>
@@ -157,7 +157,7 @@ export const ProductCard = memo(function ProductCard({
             type="button"
             disabled={!item.inStock}
             onClick={() => onOrderWhatsApp(item)}
-            className="w-full py-2 px-3 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-1.5 transition-transform active:scale-95 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            className="w-full py-2 px-2 sm:px-3 rounded-xl text-white text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 transition-transform active:scale-95 disabled:opacity-40 cursor-pointer whitespace-nowrap"
             style={{
               background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
             }}

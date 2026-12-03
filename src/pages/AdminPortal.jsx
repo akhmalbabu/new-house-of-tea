@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
   LogOut,
@@ -25,7 +25,7 @@ import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { MenuImage } from '../components/MenuImage';
 import { formatItemNumber, sortItemsByNumber } from '../utils/whatsapp';
-import { getItemPricing, isHotOfferItem } from '../utils/pricing';
+import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
 
 const PRESET_IMAGES = INITIAL_MENU_ITEMS.map((item) => ({
   label: `${item.itemNumber} ${item.nameEn}`,
@@ -67,7 +67,7 @@ export function AdminPortal({ onNavigate }) {
     updateBanner,
     deleteBanner,
     staffAccounts,
-    addStaff,
+    createStaff,
     updateStaff,
     deleteStaff,
     orders,
@@ -75,13 +75,20 @@ export function AdminPortal({ onNavigate }) {
     isAdminLoggedIn,
     loginAdmin,
     logoutAdmin,
+    isAuthReady,
+    isCloudInitialized,
+    cloudError,
+    isSeedingCloudData,
+    seedInitialDataIfEmpty,
   } = useStore();
 
   const brandColor = storeSettings.brandColor || '#E4002B';
   const currency = storeSettings.currency || 'DHS';
 
+  const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
   const [activeTab, setActiveTab] = useState('menu');
   const [toast, setToast] = useState('');
@@ -100,14 +107,23 @@ export function AdminPortal({ onNavigate }) {
   const [orderStaffFilter, setOrderStaffFilter] = useState('all');
   const [settingsDraft, setSettingsDraft] = useState(storeSettings);
 
+  useEffect(() => {
+    if (activeTab !== 'settings') {
+      setSettingsDraft(storeSettings);
+    }
+  }, [storeSettings, activeTab]);
+
   const notify = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 2400);
   };
 
-  const handleAdminLogin = (e) => {
+  const handleAdminLogin = async (e) => {
     e.preventDefault();
-    const res = loginAdmin(passwordInput);
+    if (isSigningIn) return;
+    setIsSigningIn(true);
+    const res = await loginAdmin(emailInput, passwordInput);
+    setIsSigningIn(false);
     if (!res.ok) {
       setLoginError(res.error);
     } else {
@@ -142,11 +158,11 @@ export function AdminPortal({ onNavigate }) {
   }, [orders, orderStaffFilter]);
 
   const filteredOrdersRevenue = useMemo(
-    () => filteredOrders.reduce((sum, o) => sum + Number(o.total || 0), 0),
+    () => roundCurrency(filteredOrders.reduce((sum, o) => sum + toSafeNumber(o.total, 0), 0)),
     [filteredOrders]
   );
 
-  // Compress uploaded photos via HTML5 Canvas (max width 600px, JPEG 0.75) to avoid localStorage quota errors
+  // Compress uploaded photos via HTML5 Canvas (max width 600px, JPEG 0.75) to keep Firestore documents fast and compact
   const handleFileUpload = (e, onSuccess) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -249,15 +265,26 @@ export function AdminPortal({ onNavigate }) {
     setEditingBanner(null);
   };
 
-  const saveStaffForm = (e) => {
+  const saveStaffForm = async (e) => {
     e.preventDefault();
     if (!editingStaff) return;
     if (isNewStaff) {
-      addStaff(editingStaff);
-      notify(`Created staff login @${editingStaff.username}`);
+      const result = await createStaff(editingStaff);
+      if (!result.ok) {
+        notify(result.error);
+        return;
+      }
+      notify(`Staff login created for ${result.staff.email}`);
     } else {
-      updateStaff(editingStaff.id, editingStaff);
-      notify(`Updated staff @${editingStaff.username}`);
+      const result = await updateStaff(editingStaff.id, {
+        name: editingStaff.name,
+        role: editingStaff.role,
+      });
+      if (!result.ok) {
+        notify(result.error);
+        return;
+      }
+      notify(`Updated staff ${editingStaff.email}`);
     }
     setEditingStaff(null);
   };
@@ -271,6 +298,15 @@ export function AdminPortal({ onNavigate }) {
     });
     notify('Store & WhatsApp settings saved live!');
   };
+
+  // ================= AUTH INITIALIZING =================
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#0B0B0D] text-[#B3B3BD] flex items-center justify-center text-xs font-bold">
+        Verifying admin session...
+      </div>
+    );
+  }
 
   // ================= LOGIN GATE =================
   if (!isAdminLoggedIn) {
@@ -315,11 +351,26 @@ export function AdminPortal({ onNavigate }) {
             <form onSubmit={handleAdminLogin} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-[#B3B3BD] mb-1">
-                  Admin Password
+                  Admin Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="Enter admin email"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#B3B3BD] mb-1">
+                  Password
                 </label>
                 <input
                   type="password"
                   required
+                  autoComplete="current-password"
                   value={passwordInput}
                   onChange={(e) => setPasswordInput(e.target.value)}
                   placeholder="Enter admin password"
@@ -335,12 +386,13 @@ export function AdminPortal({ onNavigate }) {
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-full text-white font-extrabold text-sm shadow-lg cursor-pointer"
+                disabled={isSigningIn}
+                className="w-full py-3 rounded-full text-white font-extrabold text-sm shadow-lg disabled:opacity-60 cursor-pointer"
                 style={{
                   background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
                 }}
               >
-                Unlock Admin Dashboard
+                {isSigningIn ? 'Signing In...' : 'Sign In to Admin Dashboard'}
               </button>
             </form>
           </div>
@@ -428,10 +480,40 @@ export function AdminPortal({ onNavigate }) {
         </div>
       </header>
 
+      <div className="max-w-6xl mx-auto px-4 pt-4 space-y-2">
+        {cloudError && (
+          <div className="app-card px-4 py-3 border border-[#E4002B]/50 text-xs text-[#FFB0B0]">
+            Firestore: {cloudError}
+          </div>
+        )}
+        {!isCloudInitialized && (
+          <div className="app-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[#FF8A00]/40">
+            <div>
+              <p className="text-sm font-extrabold text-white">Firestore menu initialization pending</p>
+              <p className="text-xs text-[#B3B3BD] mt-1">
+                Seed the default 51 menu items, promo banners, and store settings into Firestore if the collection is empty.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isSeedingCloudData}
+              onClick={async () => {
+                const result = await seedInitialDataIfEmpty();
+                notify(result.ok ? 'Firestore menu initialized cleanly' : result.error);
+              }}
+              className="px-4 py-2.5 rounded-full text-white text-xs font-extrabold disabled:opacity-50 cursor-pointer shrink-0"
+              style={{ background: `linear-gradient(135deg, ${brandColor}, #FF6B00)` }}
+            >
+              {isSeedingCloudData ? 'Initializing...' : 'Initialize Firestore Menu'}
+            </button>
+          </div>
+        )}
+      </div>
+
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          <span>{toast}</span>
+        <div className="fixed bottom-5 right-4 sm:right-5 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="truncate">{toast}</span>
         </div>
       )}
 
@@ -524,7 +606,7 @@ export function AdminPortal({ onNavigate }) {
                         <h3 className="text-sm font-extrabold text-white mt-1 truncate">
                           {item.nameEn}
                         </h3>
-                        <p className="font-arabic text-xs text-[#B3B3BD] truncate">
+                        <p dir="rtl" className="font-arabic text-xs text-[#B3B3BD] truncate text-right">
                           {item.nameAr}
                         </p>
                         <div className="flex items-baseline flex-wrap gap-2 mt-1">
@@ -680,10 +762,11 @@ export function AdminPortal({ onNavigate }) {
               {banners.map((b) => (
                 <div key={b.id} className="app-card p-4 space-y-3">
                   <div className="flex items-start gap-3">
-                    <img
+                    <MenuImage
                       src={b.image}
                       alt={b.titleEn}
-                      className="w-20 aspect-[3/4] rounded-2xl object-cover shrink-0 bg-[#0B0B0D]"
+                      eager={false}
+                      wrapperClassName="w-20 aspect-[3/4] rounded-2xl shrink-0 bg-[#0B0B0D]"
                     />
                     <div className="flex-1 min-w-0">
                       <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#FF8A00]/15 border border-[#FF8A00]/40 text-[#FF8A00]">
@@ -692,7 +775,7 @@ export function AdminPortal({ onNavigate }) {
                       <h3 className="text-sm font-extrabold text-white mt-1">
                         {b.titleEn}
                       </h3>
-                      <p className="font-arabic text-xs text-[#B3B3BD]">{b.titleAr}</p>
+                      <p dir="rtl" className="font-arabic text-xs text-[#B3B3BD] text-right">{b.titleAr}</p>
                       <p className="text-xs text-[#B3B3BD] mt-1 line-clamp-2">
                         {b.subtitleEn}
                       </p>
@@ -759,8 +842,8 @@ export function AdminPortal({ onNavigate }) {
                 onClick={() => {
                   setEditingStaff({
                     name: '',
-                    username: '',
-                    password: '123',
+                    email: '',
+                    password: '',
                     role: 'Counter Cashier',
                     active: true,
                   });
@@ -779,7 +862,9 @@ export function AdminPortal({ onNavigate }) {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {staffAccounts.map((st) => {
                 const staffOrders = orders.filter((o) => o.staffId === st.id);
-                const staffSales = staffOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+                const staffSales = roundCurrency(
+                  staffOrders.reduce((s, o) => s + toSafeNumber(o.total, 0), 0)
+                );
 
                 return (
                   <div key={st.id} className="app-card p-4 space-y-3">
@@ -787,7 +872,7 @@ export function AdminPortal({ onNavigate }) {
                       <div>
                         <h3 className="text-sm font-extrabold text-white">{st.name}</h3>
                         <p className="text-xs font-bold text-[#FF8A00]">
-                          @{st.username}
+                          {st.email}
                         </p>
                         <p className="text-[11px] text-[#B3B3BD]">{st.role}</p>
                       </div>
@@ -814,9 +899,9 @@ export function AdminPortal({ onNavigate }) {
                     <div className="flex items-center justify-between pt-1">
                       <button
                         type="button"
-                        onClick={() => {
-                          updateStaff(st.id, { active: !st.active });
-                          notify(`@${st.username} ${st.active ? 'disabled' : 'activated'}`);
+                        onClick={async () => {
+                          const result = await updateStaff(st.id, { active: !st.active });
+                          notify(result.ok ? `${st.email} ${st.active ? 'disabled' : 'activated'}` : result.error);
                         }}
                         className="text-xs font-bold text-[#B3B3BD] hover:text-white cursor-pointer"
                       >
@@ -836,9 +921,9 @@ export function AdminPortal({ onNavigate }) {
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            deleteStaff(st.id);
-                            notify(`Removed staff @${st.username}`);
+                          onClick={async () => {
+                            const result = await deleteStaff(st.id);
+                            notify(result.ok ? `Removed staff ${st.email}` : result.error);
                           }}
                           className="p-1.5 rounded-full bg-[#E4002B]/15 text-[#E4002B] cursor-pointer"
                         >
@@ -878,7 +963,7 @@ export function AdminPortal({ onNavigate }) {
                 <option value="customer">Customer WhatsApp Orders Only</option>
                 {staffAccounts.map((st) => (
                   <option key={st.id} value={st.id}>
-                    Staff: {st.name} (@{st.username})
+                    Staff: {st.name} ({st.email})
                   </option>
                 ))}
               </select>
@@ -891,7 +976,7 @@ export function AdminPortal({ onNavigate }) {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {filteredOrders.map((ord) => (
-                  <div key={ord.orderId} className="app-card p-4 space-y-2.5">
+                  <div key={ord.firestoreId || ord.orderId} className="app-card p-4 space-y-2.5">
                     <div className="flex items-start justify-between">
                       <div>
                         <span className="text-sm font-extrabold text-white">
@@ -907,10 +992,16 @@ export function AdminPortal({ onNavigate }) {
 
                       <select
                         value={ord.status}
-                        onChange={(e) => updateOrderStatus(ord.orderId, e.target.value)}
+                        onChange={async (e) => {
+                          const res = await updateOrderStatus(ord.firestoreId || ord.orderId, e.target.value);
+                          if (res && !res.ok) notify(res.error);
+                        }}
                         className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white"
                       >
-                        <option value="Sent to WhatsApp">Sent to WhatsApp</option>
+                        {ord.status === 'Sent to WhatsApp' && (
+                          <option value="Sent to WhatsApp">Sent to WhatsApp</option>
+                        )}
+                        <option value="Pending">Pending</option>
                         <option value="Preparing">Preparing</option>
                         <option value="Ready">Ready</option>
                         <option value="Completed">Completed</option>
@@ -1082,6 +1173,7 @@ export function AdminPortal({ onNavigate }) {
                 </label>
                 <input
                   type="text"
+                  dir="rtl"
                   value={settingsDraft.nameAr}
                   onChange={(e) =>
                     setSettingsDraft((s) => ({
@@ -1090,13 +1182,13 @@ export function AdminPortal({ onNavigate }) {
                       shortNameAr: e.target.value,
                     }))
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white font-arabic"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white font-arabic text-right"
                 />
               </div>
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-[#B3B3BD] mb-1">
-                  Showroom Address
+                  Cafeteria Address (English)
                 </label>
                 <input
                   type="text"
@@ -1105,6 +1197,21 @@ export function AdminPortal({ onNavigate }) {
                     setSettingsDraft((s) => ({ ...s, address: e.target.value }))
                   }
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[#B3B3BD] mb-1">
+                  Cafeteria Address (Arabic)
+                </label>
+                <input
+                  type="text"
+                  dir="rtl"
+                  value={settingsDraft.addressAr || ''}
+                  onChange={(e) =>
+                    setSettingsDraft((s) => ({ ...s, addressAr: e.target.value }))
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white font-arabic text-right"
                 />
               </div>
 
@@ -1147,20 +1254,6 @@ export function AdminPortal({ onNavigate }) {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#B3B3BD] mb-1">
-                  Admin Login Password
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={settingsDraft.adminPassword}
-                  onChange={(e) =>
-                    setSettingsDraft((s) => ({ ...s, adminPassword: e.target.value }))
-                  }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white"
-                />
-              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#2A2A32]">
@@ -1269,12 +1362,13 @@ export function AdminPortal({ onNavigate }) {
                   <label className="block font-bold text-[#B3B3BD] mb-1">Arabic Name</label>
                   <input
                     type="text"
+                    dir="rtl"
                     required
                     value={editingItem.nameAr}
                     onChange={(e) =>
                       setEditingItem((p) => ({ ...p, nameAr: e.target.value }))
                     }
-                    className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white font-arabic"
+                    className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white font-arabic text-right"
                   />
                 </div>
               </div>
@@ -1396,7 +1490,7 @@ export function AdminPortal({ onNavigate }) {
                 ) : (
                   <div className="space-y-1.5">
                     {editingItem.variants.map((v, idx) => (
-                      <div key={v.id || idx} className="flex items-center gap-2">
+                      <div key={v.id || idx} className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2">
                         <input
                           type="text"
                           placeholder="e.g. Regular / 9 Pcs / Large"
@@ -1409,7 +1503,7 @@ export function AdminPortal({ onNavigate }) {
                               ),
                             }))
                           }
-                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#16161A] border border-[#2A2A32] text-white"
+                          className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded-lg bg-[#16161A] border border-[#2A2A32] text-white"
                         />
                         <input
                           type="number"
@@ -1463,10 +1557,11 @@ export function AdminPortal({ onNavigate }) {
               <div className="p-3 rounded-2xl bg-[#0B0B0D] border border-[#2A2A32] space-y-2">
                 <span className="block font-extrabold text-white">Item Photo</span>
                 <div className="flex items-center gap-3">
-                  <img
+                  <MenuImage
                     src={editingItem.image}
                     alt="Preview"
-                    className="w-14 aspect-[3/4] rounded-xl object-cover bg-[#16161A] border border-[#2A2A32]"
+                    eager
+                    wrapperClassName="w-14 aspect-[3/4] rounded-xl bg-[#16161A] border border-[#2A2A32] shrink-0"
                   />
                   <div className="flex-1 space-y-1.5">
                     <input
@@ -1561,10 +1656,11 @@ export function AdminPortal({ onNavigate }) {
             />
             <input
               type="text"
+              dir="rtl"
               placeholder="Title (Arabic)"
               value={editingBanner.titleAr}
               onChange={(e) => setEditingBanner((b) => ({ ...b, titleAr: e.target.value }))}
-              className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white font-arabic"
+              className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white font-arabic text-right"
             />
             <input
               type="text"
@@ -1642,7 +1738,7 @@ export function AdminPortal({ onNavigate }) {
             className="bg-[#16161A] border border-[#2A2A32] text-white rounded-[24px] max-w-[420px] w-full p-5 space-y-3.5 text-xs shadow-2xl"
           >
             <h3 className="text-base font-extrabold text-white">
-              {isNewStaff ? 'Create Staff Login' : `Edit @${editingStaff.username}`}
+              {isNewStaff ? 'Create Staff Login' : `Edit ${editingStaff.email}`}
             </h3>
             <input
               type="text"
@@ -1653,21 +1749,26 @@ export function AdminPortal({ onNavigate }) {
               className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white"
             />
             <input
-              type="text"
+              type="email"
               required
-              placeholder="Login Username (e.g. staff4)"
-              value={editingStaff.username}
-              onChange={(e) => setEditingStaff((s) => ({ ...s, username: e.target.value }))}
+              placeholder="Staff email address"
+              value={editingStaff.email}
+              readOnly={!isNewStaff}
+              onChange={(e) => setEditingStaff((s) => ({ ...s, email: e.target.value }))}
               className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white"
             />
-            <input
-              type="text"
-              required
-              placeholder="Password / PIN"
-              value={editingStaff.password}
-              onChange={(e) => setEditingStaff((s) => ({ ...s, password: e.target.value }))}
-              className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white"
-            />
+            {isNewStaff && (
+              <input
+                type="password"
+                required
+                minLength={6}
+                autoComplete="new-password"
+                placeholder="Temporary password (at least 6 characters)"
+                value={editingStaff.password}
+                onChange={(e) => setEditingStaff((s) => ({ ...s, password: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white"
+              />
+            )}
             <input
               type="text"
               placeholder="Role (e.g. Counter Cashier)"

@@ -18,7 +18,6 @@ import {
   ChevronRight,
   Sparkles,
   Check,
-  Clock,
   Flame,
 } from 'lucide-react';
 import { CATEGORIES } from '../data/seedData';
@@ -41,7 +40,7 @@ export function CustomerStorefront({ onNavigate }) {
     cartCount,
     cartTotal,
     addToCart,
-    orders,
+    cloudError,
   } = useStore();
 
   const brandColor = storeSettings.brandColor || '#E4002B';
@@ -224,26 +223,6 @@ export function CustomerStorefront({ onNavigate }) {
     }
   };
 
-  const badgeStyles = (badge) => {
-    switch (badge) {
-      case 'BESTSELLER':
-        return 'bg-gradient-to-r from-[#E4002B] to-[#FF6B00] text-white';
-      case 'FAMILY PACK':
-        return 'bg-[#0B0B0D]/90 border border-[#FF8A00]/70 text-[#FF8A00]';
-      case 'POPULAR':
-        return 'bg-[#FF6B00] text-white';
-      case 'SPECIAL':
-        return 'bg-[#E4002B] text-white';
-      default:
-        return 'bg-gradient-to-r from-[#E4002B] to-[#FF6B00] text-white';
-    }
-  };
-
-  const recentCustomerOrders = useMemo(
-    () => orders.filter((o) => o.source === 'customer').slice(0, 3),
-    [orders]
-  );
-
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col items-center">
       {/* Responsive App Shell (Full Mobile Width -> Clean Centered 1160px Desktop Grid) */}
@@ -394,6 +373,11 @@ export function CustomerStorefront({ onNavigate }) {
         {/* MAIN VIEW: HOME / MENU */}
         {(activeTab === 'home' || activeTab === 'menu') && (
           <main className="px-4 pt-3 space-y-6">
+            {cloudError && (
+              <div className="app-card px-4 py-2.5 border border-[#E4002B]/50 text-xs text-[#FFB0B0]">
+                {cloudError}
+              </div>
+            )}
             {/* Hero Promo Banner Carousel */}
             {activeTab === 'home' && !debouncedQuery && activeBanners.length > 0 && (
               <section aria-label="Promotions">
@@ -407,7 +391,7 @@ export function CustomerStorefront({ onNavigate }) {
                       key={banner.id}
                       className={`min-w-full snap-center bg-gradient-to-br ${
                         banner.bgGradient || 'from-[#E4002B] via-[#C90A24] to-[#FF6B00]'
-                      } text-white p-4 sm:p-6 flex items-center justify-between gap-4 relative overflow-hidden`}
+                      } text-white p-4 sm:p-6 flex items-center justify-between gap-3 sm:gap-4 relative overflow-hidden`}
                     >
                       <div className="z-10 flex-1 space-y-2 min-w-0">
                         {banner.badge && (
@@ -416,11 +400,11 @@ export function CustomerStorefront({ onNavigate }) {
                             {banner.badge}
                           </span>
                         )}
-                        <h2 className="text-lg sm:text-2xl font-extrabold leading-tight">
+                        <h2 className="text-base sm:text-2xl font-extrabold leading-tight">
                           {banner.titleEn}
                         </h2>
                         {banner.titleAr && (
-                          <p className="font-arabic text-xs sm:text-sm text-white/95 font-semibold">
+                          <p dir="rtl" className="font-arabic text-xs sm:text-sm text-white/95 font-semibold text-right">
                             {banner.titleAr}
                           </p>
                         )}
@@ -437,7 +421,7 @@ export function CustomerStorefront({ onNavigate }) {
                         </button>
                       </div>
 
-                      <div className="w-28 aspect-[3/4] sm:w-36 rounded-2xl overflow-hidden bg-neutral-900 shrink-0 border border-white/20">
+                      <div className="w-24 aspect-[3/4] sm:w-36 rounded-2xl overflow-hidden bg-neutral-900 shrink-0 border border-white/20">
                         <MenuImage
                           src={banner.image}
                           alt={banner.titleEn}
@@ -476,7 +460,7 @@ export function CustomerStorefront({ onNavigate }) {
             <section ref={menuSectionRef} aria-label="Menu categories">
               <div className="flex items-center justify-between mb-2.5">
                 <h2 className="text-sm sm:text-base font-extrabold text-white tracking-tight">
-                  Categories <span className="font-arabic text-xs text-[#FF8A00] font-semibold mr-1">الأقسام</span>
+                  Categories <span dir="rtl" className="font-arabic text-xs text-[#FF8A00] font-semibold mr-1">الأقسام</span>
                 </h2>
                 <span className="text-[11px] font-bold text-[#B3B3BD]">
                   {filteredItems.length} {filteredItems.length === 1 ? 'item' : 'items'}
@@ -581,7 +565,7 @@ export function CustomerStorefront({ onNavigate }) {
                 <div>
                   <h2 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
                     Full Menu{' '}
-                    <span className="font-arabic text-xs text-[#FF8A00] font-semibold mr-1">
+                    <span dir="rtl" className="font-arabic text-xs text-[#FF8A00] font-semibold mr-1">
                       القائمة الكاملة
                     </span>
                   </h2>
@@ -619,7 +603,7 @@ export function CustomerStorefront({ onNavigate }) {
                       key={item.id}
                       item={item}
                       isOfferHighlight={false}
-                      eager={topOfferItems.length === 0 && idx < 4}
+                      eager={topOfferItems.length < 4 && idx < 4 - topOfferItems.length}
                       inCartQty={itemQtyInCart[item.id] || 0}
                       brandColor={brandColor}
                       currency={currency}
@@ -660,7 +644,7 @@ export function CustomerStorefront({ onNavigate }) {
                       </span>
                     )}
                     <h3 className="text-base font-extrabold">{banner.titleEn}</h3>
-                    <p className="font-arabic text-xs text-white/90">{banner.titleAr}</p>
+                    <p dir="rtl" className="font-arabic text-xs text-white/90 text-right">{banner.titleAr}</p>
                     <p className="text-xs text-white/85">{banner.subtitleEn}</p>
                     <button
                       type="button"
@@ -717,9 +701,14 @@ export function CustomerStorefront({ onNavigate }) {
               <div className="space-y-3 pt-1">
                 <div className="flex items-start gap-3 p-3 rounded-2xl bg-[#0B0B0D] border border-[#2A2A32]">
                   <MapPin className="w-5 h-5 shrink-0 mt-0.5 text-[#FF8A00]" />
-                  <div>
-                    <p className="text-xs font-extrabold text-white">Showroom Location</p>
-                    <p className="text-xs text-[#B3B3BD] mt-0.5">{storeSettings.address}</p>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-xs font-extrabold text-white">Cafeteria Location</p>
+                    <p className="text-xs text-[#B3B3BD]">{storeSettings.address}</p>
+                    {storeSettings.addressAr && (
+                      <p dir="rtl" className="font-arabic text-xs text-[#B3B3BD] text-right">
+                        {storeSettings.addressAr}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -770,34 +759,6 @@ export function CustomerStorefront({ onNavigate }) {
               </a>
             </div>
 
-            {recentCustomerOrders.length > 0 && (
-              <div className="app-card p-4 space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-[#FF8A00]" />
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-white">
-                    Your Recent Orders
-                  </h3>
-                </div>
-                {recentCustomerOrders.map((ord) => (
-                  <div
-                    key={ord.orderId}
-                    className="p-3 rounded-2xl bg-[#0B0B0D] border border-[#2A2A32] flex items-center justify-between text-xs"
-                  >
-                    <div>
-                      <p className="font-extrabold text-white">#{ord.orderId}</p>
-                      <p className="text-[#B3B3BD]">{ord.timestamp}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-extrabold text-[#FF8A00]">
-                        {ord.total} {currency}
-                      </p>
-                      <span className="text-[10px] font-bold text-emerald-400">{ord.status}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
             {/* Quick Staff / Admin Portal Switcher */}
             <div className="app-card p-4 space-y-2.5">
               <p className="text-xs font-extrabold uppercase tracking-wider text-[#B3B3BD]">
@@ -827,13 +788,54 @@ export function CustomerStorefront({ onNavigate }) {
           </main>
         )}
 
+        {/* Official Cafeteria Footer */}
+        <footer className="px-4 pt-6 pb-4 mt-4 border-t border-[#2A2A32]/70">
+          <div className="app-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <p className="text-sm font-extrabold text-white">{storeSettings.nameEn}</p>
+              <p dir="rtl" className="font-arabic text-xs font-bold text-[#FF8A00] text-right sm:text-left">
+                {storeSettings.nameAr}
+              </p>
+              <p className="text-xs text-[#B3B3BD]">{storeSettings.address}</p>
+              {storeSettings.addressAr && (
+                <p dir="rtl" className="font-arabic text-[11px] text-[#B3B3BD] text-right sm:text-left">
+                  {storeSettings.addressAr}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1 text-xs shrink-0">
+              <p className="font-bold text-white">
+                WhatsApp / Tel:{' '}
+                <a
+                  href={`tel:${storeSettings.displayPhone.replace(/\D/g, '')}`}
+                  className="text-[#FF8A00] underline"
+                >
+                  {storeSettings.displayPhone}
+                </a>{' '}
+                /{' '}
+                <a
+                  href={`tel:${storeSettings.landline.replace(/\D/g, '')}`}
+                  className="text-white underline"
+                >
+                  {storeSettings.landline}
+                </a>
+              </p>
+              {storeSettings.instagram?.trim() && (
+                <p className="text-[#B3B3BD]">
+                  Instagram: <span className="font-bold text-white">{storeSettings.instagram}</span>
+                </p>
+              )}
+            </div>
+          </div>
+        </footer>
+
         {/* Toast Notification */}
         {toast && (
-          <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/50 text-white text-xs font-bold shadow-2xl flex items-center gap-2 whitespace-nowrap animate-fade-in">
-            <span className="w-4 h-4 rounded-full bg-emerald-500 flex items-center justify-center">
+          <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/50 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
+            <span className="w-4 h-4 rounded-full bg-emerald-500 flex items-center justify-center shrink-0">
               <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
             </span>
-            <span>{toast}</span>
+            <span className="truncate">{toast}</span>
           </div>
         )}
 
@@ -958,7 +960,7 @@ export function CustomerStorefront({ onNavigate }) {
                       }`}
                     >
                       <span>{cat.nameEn}</span>
-                      <span className="font-arabic text-[11px] opacity-80">{cat.nameAr}</span>
+                      <span dir="rtl" className="font-arabic text-[11px] opacity-80">{cat.nameAr}</span>
                     </button>
                   ))}
                 </div>
@@ -996,7 +998,13 @@ export function CustomerStorefront({ onNavigate }) {
                 <p className="font-bold text-white">
                   {storeSettings.displayPhone} / {storeSettings.landline}
                 </p>
+                {storeSettings.instagram?.trim() && (
+                  <p className="text-[#FF8A00] font-bold">{storeSettings.instagram}</p>
+                )}
                 <p>{storeSettings.address}</p>
+                {storeSettings.addressAr && (
+                  <p dir="rtl" className="font-arabic text-right">{storeSettings.addressAr}</p>
+                )}
               </div>
             </aside>
           </div>

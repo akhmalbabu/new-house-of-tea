@@ -19,6 +19,7 @@ import {
 } from '../utils/whatsapp';
 import { OrderCheckoutForm, useCheckoutState } from './OrderCheckoutForm';
 import { MenuImage } from './MenuImage';
+import { roundCurrency, toSafeNumber } from '../utils/pricing';
 
 export function QuickOrderModal({ payload, onClose }) {
   const { storeSettings, addOrder } = useStore();
@@ -27,11 +28,13 @@ export function QuickOrderModal({ payload, onClose }) {
   const [qty, setQty] = useState(1);
   const [placedOrder, setPlacedOrder] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [syncWarning, setSyncWarning] = useState('');
 
   useEffect(() => {
     if (payload) {
       setQty(payload.quantity || 1);
       setPlacedOrder(null);
+      setSyncWarning('');
       checkout.resetForm();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -42,15 +45,15 @@ export function QuickOrderModal({ payload, onClose }) {
   const { item, variant } = payload;
   const brandColor = storeSettings.brandColor || '#E4002B';
   const currency = storeSettings.currency || 'DHS';
-  const configuredDeliveryFee = Number(storeSettings.deliveryFee ?? 5);
+  const configuredDeliveryFee = Math.max(0, roundCurrency(toSafeNumber(storeSettings.deliveryFee, 5)));
 
-  const unitPrice = variant ? Number(variant.price) : Number(item.price);
-  const subtotal = unitPrice * qty;
+  const unitPrice = roundCurrency(variant ? toSafeNumber(variant.price, 0) : toSafeNumber(item.price, 0));
+  const subtotal = roundCurrency(unitPrice * qty);
   const activeDeliveryFee = checkout.isDelivery ? configuredDeliveryFee : 0;
-  const grandTotal = subtotal + activeDeliveryFee;
+  const grandTotal = roundCurrency(subtotal + activeDeliveryFee);
   const itemNum = formatItemNumber(item);
 
-  const handlePlaceOrder = (details) => {
+  const handlePlaceOrder = async (details) => {
     const orderId = generateOrderId();
     const timestamp = formatOrderTimestamp();
 
@@ -69,6 +72,11 @@ export function QuickOrderModal({ payload, onClose }) {
     const message = buildWhatsAppOrderText({
       orderId,
       storeName: storeSettings.nameEn,
+      storeNameAr: storeSettings.nameAr,
+      storePhone: storeSettings.displayPhone,
+      storeLandline: storeSettings.landline,
+      storeAddress: storeSettings.address,
+      storeInstagram: storeSettings.instagram,
       customerName: details.customerName,
       customerPhone: details.customerPhone,
       orderType: details.orderType,
@@ -84,7 +92,7 @@ export function QuickOrderModal({ payload, onClose }) {
 
     const whatsappUrl = buildWhatsAppUrl(storeSettings.whatsappNumber, message);
 
-    addOrder({
+    const saveResult = await addOrder({
       orderId,
       createdAt: new Date().toISOString(),
       timestamp,
@@ -100,9 +108,10 @@ export function QuickOrderModal({ payload, onClose }) {
       deliveryFee: details.deliveryFee,
       total: details.total,
       paymentMethod: 'WhatsApp / Cash on Delivery',
-      status: 'Sent to WhatsApp',
+      status: 'Pending',
     });
 
+    setSyncWarning(saveResult && !saveResult.ok ? saveResult.error || 'Could not sync order to cloud.' : '');
     setPlacedOrder({ orderId, message, whatsappUrl, total: details.total });
     window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
   };
@@ -163,6 +172,11 @@ export function QuickOrderModal({ payload, onClose }) {
                 <p className="text-xs text-[#B3B3BD]">
                   Order <span className="font-bold text-[#FF8A00]">#{placedOrder.orderId}</span> ({placedOrder.total} {currency}) has been saved and prepared for +{storeSettings.whatsappNumber}.
                 </p>
+                {syncWarning && (
+                  <p className="text-[11px] font-bold text-[#FF8A00] bg-[#E4002B]/15 border border-[#E4002B]/30 px-3 py-1.5 rounded-xl">
+                    Cloud notice: {syncWarning} You can still send your order directly on WhatsApp below.
+                  </p>
+                )}
               </div>
 
               <div className="app-card p-4 space-y-2">
@@ -222,6 +236,11 @@ export function QuickOrderModal({ payload, onClose }) {
                     <span className="text-[#FF8A00] mr-1">[{itemNum}]</span>
                     {item.nameEn}
                   </p>
+                  {item.nameAr && (
+                    <p dir="rtl" className="font-arabic text-[11px] text-[#B3B3BD] truncate text-right">
+                      {item.nameAr}
+                    </p>
+                  )}
                   {variant?.label && (
                     <p className="text-xs text-[#B3B3BD] truncate">{variant.label}</p>
                   )}
@@ -263,6 +282,7 @@ export function QuickOrderModal({ payload, onClose }) {
                 configuredDeliveryFee={configuredDeliveryFee}
                 currency={currency}
                 brandColor={brandColor}
+                storeInfo={storeSettings}
                 onSubmit={handlePlaceOrder}
               />
             </>

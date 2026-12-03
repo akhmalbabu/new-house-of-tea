@@ -8,10 +8,10 @@ export const INITIAL_STORE_SETTINGS = {
   landline: '07-235 9914',
   instagram: '@newhouseoftea_rak',
   address: 'Opp. Al Naeem Mall / Carrefour, Al Dhait Airport Road, Ras Al Khaimah',
+  addressAr: 'مقابل نعيم مول / كارفور الظيت شارع مطار، رأس الخيمة',
   currency: 'DHS',
   deliveryFee: 5,
   brandColor: '#E4002B',
-  adminPassword: 'admin123',
 };
 
 export const CATEGORIES = [
@@ -100,8 +100,6 @@ export const INITIAL_BANNERS = [
     active: true,
   },
 ];
-
-export const INITIAL_STAFF = [];
 
 export const INITIAL_MENU_ITEMS = [
   {
@@ -247,7 +245,7 @@ export const INITIAL_MENU_ITEMS = [
   {
     id: 'item-10',
     itemNumber: '#10',
-    nameEn: 'Nuggets Plate (9 Piece)',
+    nameEn: 'Nuggets Plate (9 Pcs)',
     nameAr: 'صحن قطع',
     category: 'snacks-sides',
     description: '9 golden crispy chicken nuggets served with dipping sauce.',
@@ -681,7 +679,7 @@ export const INITIAL_MENU_ITEMS = [
   {
     id: 'item-40',
     itemNumber: '#40',
-    nameEn: 'Chi. Popcorn Jalapino Wit Chees',
+    nameEn: 'Chicken Popcorn Jalapeno With Cheese',
     nameAr: 'دجاج بوبكورن جالابينو مع جبن',
     category: 'snacks-sides',
     description: 'Crunchy chicken popcorn topped with warm cheese sauce & sliced jalapenos.',
@@ -695,7 +693,7 @@ export const INITIAL_MENU_ITEMS = [
   {
     id: 'item-41',
     itemNumber: '#41',
-    nameEn: 'French Fries W. Chees',
+    nameEn: 'French Fries With Cheese',
     nameAr: 'بطاطا مقلي مع جبن',
     category: 'snacks-sides',
     description: 'Golden french fries generously drizzled with creamy melted cheddar cheese.',
@@ -709,7 +707,7 @@ export const INITIAL_MENU_ITEMS = [
   {
     id: 'item-42',
     itemNumber: '#42',
-    nameEn: 'French Fries Jalapino W. Chees',
+    nameEn: 'French Fries Jalapeno With Cheese',
     nameAr: 'بطاطا مقلي جلابينو مع جبن',
     category: 'snacks-sides',
     description: 'Golden french fries topped with melted cheese & zesty green jalapenos.',
@@ -816,7 +814,7 @@ export const INITIAL_MENU_ITEMS = [
     nameEn: 'Dinner Meal',
     nameAr: 'وجبة دينر',
     category: 'buckets-family',
-    description: '4 Pc Hot & Crispy + Fries + Bun + Coleslaw + Drink',
+    description: '4 Pcs Hot & Crispy + Fries + Bun + Coleslaw + Drink',
     price: 28,
     variants: [],
     badge: '',
@@ -830,7 +828,7 @@ export const INITIAL_MENU_ITEMS = [
     nameEn: 'Strip Family Meal',
     nameAr: 'وجبة العائلة ستربس',
     category: 'buckets-family',
-    description: '10 Pc Strip + Fries + Bun + Coleslaw + Drink',
+    description: '10 Pcs Strips + Fries + Bun + Coleslaw + Drink',
     price: 40,
     variants: [],
     badge: '',

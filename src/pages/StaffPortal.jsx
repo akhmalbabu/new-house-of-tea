@@ -30,31 +30,34 @@ import {
   generateOrderId,
   sortItemsByNumber,
 } from '../utils/whatsapp';
-import { getItemPricing } from '../utils/pricing';
+import { getItemPricing, roundCurrency, toSafeNumber } from '../utils/pricing';
 
 export function StaffPortal({ onNavigate }) {
   const {
     storeSettings,
     menuItems,
-    staffAccounts,
     currentStaff,
     loginStaff,
     logoutStaff,
+    isAuthReady,
     orders,
     addOrder,
     updateOrderStatus,
+    cloudError,
   } = useStore();
 
   const brandColor = storeSettings.brandColor || '#E4002B';
   const currency = storeSettings.currency || 'DHS';
 
   // Login state
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
   // POS view state
   const [view, setView] = useState('pos'); // 'pos' | 'orders'
+  const [orderFilter, setOrderFilter] = useState('all'); // 'all' | 'customer' | 'mine'
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [ticket, setTicket] = useState([]);
@@ -71,14 +74,17 @@ export function StaffPortal({ onNavigate }) {
   const [receiptOrder, setReceiptOrder] = useState(null);
   const [posToast, setPosToast] = useState('');
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
-    const res = loginStaff(username, password);
+    if (isSigningIn) return;
+    setIsSigningIn(true);
+    const res = await loginStaff(email, password);
+    setIsSigningIn(false);
     if (!res.ok) {
       setLoginError(res.error);
     } else {
       setLoginError('');
-      setUsername('');
+      setEmail('');
       setPassword('');
     }
   };
@@ -103,32 +109,48 @@ export function StaffPortal({ onNavigate }) {
   }, [menuItems, selectedCategory, search]);
 
   const ticketTotal = useMemo(
-    () => ticket.reduce((s, item) => s + item.unitPrice * item.quantity, 0),
+    () =>
+      roundCurrency(
+        ticket.reduce(
+          (s, item) => s + toSafeNumber(item.unitPrice, 0) * toSafeNumber(item.quantity, 0),
+          0
+        )
+      ),
     [ticket]
   );
 
   const ticketCount = useMemo(
-    () => ticket.reduce((s, item) => s + item.quantity, 0),
+    () => ticket.reduce((s, item) => s + toSafeNumber(item.quantity, 0), 0),
     [ticket]
   );
 
-  const myOrders = useMemo(() => {
+  const pendingOrderCount = useMemo(
+    () => orders.filter((o) => o.status === 'Pending' || o.status === 'Sent to WhatsApp').length,
+    [orders]
+  );
+
+  const visibleOrders = useMemo(() => {
     if (!currentStaff) return [];
-    return orders.filter((o) => o.staffId === currentStaff.id);
-  }, [orders, currentStaff]);
+    if (orderFilter === 'customer') return orders.filter((o) => o.source === 'customer');
+    if (orderFilter === 'mine') return orders.filter((o) => o.staffId === currentStaff.id);
+    return orders;
+  }, [orders, currentStaff, orderFilter]);
 
   const addTicketItem = (item, variant = null, qty = 1) => {
     if (!item.inStock) return;
     const variantId = variant ? variant.id : 'default';
     const variantLabel = variant ? variant.label : '';
-    const unitPrice = variant ? Number(variant.price) : Number(item.price);
+    const unitPrice = roundCurrency(
+      variant ? toSafeNumber(variant.price, 0) : toSafeNumber(item.price, 0)
+    );
+    const qtyToAdd = Math.max(1, Math.round(toSafeNumber(qty, 1)));
     const cartKey = `${item.id}::${variantId}`;
 
     setTicket((prev) => {
       const existing = prev.find((c) => c.cartKey === cartKey);
       if (existing) {
         return prev.map((c) =>
-          c.cartKey === cartKey ? { ...c, quantity: c.quantity + qty } : c
+          c.cartKey === cartKey ? { ...c, quantity: c.quantity + qtyToAdd } : c
         );
       }
       return [
@@ -143,7 +165,7 @@ export function StaffPortal({ onNavigate }) {
           variantId,
           variantLabel,
           unitPrice,
-          quantity: qty,
+          quantity: qtyToAdd,
         },
       ];
     });
@@ -173,7 +195,7 @@ export function StaffPortal({ onNavigate }) {
     setTimeout(() => setPosToast(''), 2400);
   };
 
-  const createPosOrder = (mode = 'save') => {
+  const createPosOrder = async (mode = 'save') => {
     if (ticket.length === 0 || !currentStaff) return;
 
     const orderId = generateOrderId();
@@ -199,7 +221,10 @@ export function StaffPortal({ onNavigate }) {
       status: 'Preparing',
     };
 
-    addOrder(newOrder);
+    const saveRes = await addOrder(newOrder);
+    if (saveRes && !saveRes.ok) {
+      showNotice(saveRes.error || 'Failed to sync order to Firestore');
+    }
 
     setTicket([]);
     setCustomerName('');
@@ -210,16 +235,30 @@ export function StaffPortal({ onNavigate }) {
       const msg = buildWhatsAppOrderText({
         ...newOrder,
         storeName: storeSettings.nameEn,
+        storeNameAr: storeSettings.nameAr,
+        storePhone: storeSettings.displayPhone,
+        storeLandline: storeSettings.landline,
+        storeAddress: storeSettings.address,
+        storeInstagram: storeSettings.instagram,
         currency,
       });
       window.open(buildWhatsAppUrl(storeSettings.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
       showNotice(`Order #${orderId} saved & opened in WhatsApp`);
     } else if (mode === 'print') {
       setReceiptOrder(newOrder);
-    } else {
+    } else if (!saveRes || saveRes.ok) {
       showNotice(`Order #${orderId} saved (${newOrder.total} ${currency})`);
     }
   };
+
+  // ================= AUTH INITIALIZING =================
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#0B0B0D] text-[#B3B3BD] flex items-center justify-center text-xs font-bold">
+        Verifying staff session...
+      </div>
+    );
+  }
 
   // ================= LOGIN VIEW =================
   if (!currentStaff) {
@@ -264,14 +303,14 @@ export function StaffPortal({ onNavigate }) {
             <form onSubmit={handleLogin} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-[#B3B3BD] mb-1">
-                  Staff Username
+                  Staff Email
                 </label>
                 <input
-                  type="text"
+                  type="email"
                   required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="e.g. staff1"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
@@ -298,20 +337,19 @@ export function StaffPortal({ onNavigate }) {
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-full text-white font-extrabold text-sm shadow-lg cursor-pointer"
+                disabled={isSigningIn}
+                className="w-full py-3 rounded-full text-white font-extrabold text-sm shadow-lg disabled:opacity-60 cursor-pointer"
                 style={{
                   background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
                 }}
               >
-                Sign In to Staff POS
+                {isSigningIn ? 'Signing In...' : 'Sign In to Staff POS'}
               </button>
             </form>
 
-            {staffAccounts.length === 0 && (
-              <p className="text-[11px] text-[#B3B3BD] text-center pt-1">
-                Staff accounts are assigned by the Cafeteria Admin in the Admin Portal.
-              </p>
-            )}
+            <p className="text-[11px] text-[#B3B3BD] text-center pt-1">
+              Staff accounts are assigned by the Cafeteria Admin in the Admin Portal.
+            </p>
           </div>
         </div>
       </div>
@@ -360,7 +398,10 @@ export function StaffPortal({ onNavigate }) {
                 }`}
               >
                 <ClipboardList className="w-3.5 h-3.5 text-[#FF8A00]" />
-                <span>My Orders ({myOrders.length})</span>
+                <span>
+                  Live Orders ({orders.length})
+                  {pendingOrderCount > 0 ? ` • ${pendingOrderCount} Pending` : ''}
+                </span>
               </button>
             </div>
 
@@ -376,10 +417,18 @@ export function StaffPortal({ onNavigate }) {
         </div>
       </header>
 
+      {cloudError && (
+        <div className="max-w-7xl w-full mx-auto px-4 pt-3">
+          <div className="app-card px-4 py-2.5 border border-[#E4002B]/50 text-xs text-[#FFB0B0]">
+            Firestore: {cloudError}
+          </div>
+        </div>
+      )}
+
       {posToast && (
-        <div className="fixed top-16 right-4 z-50 px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          <span>{posToast}</span>
+        <div className="fixed top-16 right-4 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="truncate">{posToast}</span>
         </div>
       )}
 
@@ -590,14 +639,14 @@ export function StaffPortal({ onNavigate }) {
                     placeholder="Customer Name"
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
                   />
                   <input
                     type="tel"
                     placeholder="Phone Number"
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                    className="w-full min-w-0 px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
 
@@ -694,53 +743,96 @@ export function StaffPortal({ onNavigate }) {
           </div>
         </div>
       ) : (
-        /* MY STAFF ORDERS VIEW */
+        /* LIVE ORDERS VIEW (CUSTOMER + STAFF POS) */
         <div className="max-w-5xl w-full mx-auto p-4 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-extrabold text-white">
-                Orders by {currentStaff.name}
+                Live Cafeteria Orders
               </h2>
               <p className="text-xs text-[#B3B3BD]">
-                Showing only orders logged under @{currentStaff.username}
+                Real-time customer WhatsApp orders & counter POS tickets • Signed in as {currentStaff.name}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setView('pos')}
-              className="px-4 py-2 rounded-full text-white text-xs font-extrabold cursor-pointer"
-              style={{
-                background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
-              }}
-            >
-              + New Order
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex bg-[#16161A] p-1 rounded-full border border-[#2A2A32]">
+                {[
+                  { id: 'all', label: `All (${orders.length})` },
+                  { id: 'customer', label: 'Customer' },
+                  { id: 'mine', label: 'My POS' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setOrderFilter(tab.id)}
+                    className={`px-3 py-1 rounded-full text-xs font-extrabold cursor-pointer ${
+                      orderFilter === tab.id
+                        ? 'bg-[#0B0B0D] text-[#FF8A00] border border-[#FF6B00]/50'
+                        : 'text-[#B3B3BD]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setView('pos')}
+                className="px-4 py-2 rounded-full text-white text-xs font-extrabold cursor-pointer"
+                style={{
+                  background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
+                }}
+              >
+                + New Order
+              </button>
+            </div>
           </div>
 
-          {myOrders.length === 0 ? (
+          {visibleOrders.length === 0 ? (
             <div className="app-card p-8 text-center space-y-2">
               <Users className="w-8 h-8 mx-auto text-[#B3B3BD]" />
-              <p className="text-sm font-extrabold text-white">No orders logged yet</p>
+              <p className="text-sm font-extrabold text-white">No orders found</p>
               <p className="text-xs text-[#B3B3BD]">
-                Orders you create in the POS tab will appear here immediately.
+                Customer WhatsApp orders and staff POS tickets will appear here in real time.
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {myOrders.map((ord) => (
-                <div key={ord.orderId} className="app-card p-4 space-y-3">
+              {visibleOrders.map((ord) => (
+                <div key={ord.firestoreId || ord.orderId} className="app-card p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <span className="text-sm font-extrabold text-white">
-                        #{ord.orderId}
-                      </span>
-                      <p className="text-[11px] text-[#B3B3BD]">{ord.timestamp}</p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-extrabold text-white">
+                          #{ord.orderId}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#0B0B0D] border border-[#2A2A32] text-[#FF8A00]">
+                          {ord.source === 'staff'
+                            ? `Staff: ${ord.staffName || 'POS'}`
+                            : 'Customer Order'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#B3B3BD] mt-0.5">{ord.timestamp}</p>
                     </div>
                     <select
                       value={ord.status}
-                      onChange={(e) => updateOrderStatus(ord.orderId, e.target.value)}
+                      onChange={async (e) => {
+                        const res = await updateOrderStatus(
+                          ord.firestoreId || ord.orderId,
+                          e.target.value
+                        );
+                        if (res && !res.ok) {
+                          showNotice(res.error);
+                        } else {
+                          showNotice(`Order #${ord.orderId} updated to ${e.target.value}`);
+                        }
+                      }}
                       className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white"
                     >
+                      {ord.status === 'Sent to WhatsApp' && (
+                        <option value="Sent to WhatsApp">Sent to WhatsApp</option>
+                      )}
+                      <option value="Pending">Pending</option>
                       <option value="Preparing">Preparing</option>
                       <option value="Ready">Ready</option>
                       <option value="Completed">Completed</option>
@@ -756,11 +848,22 @@ export function StaffPortal({ onNavigate }) {
                       <span className="font-bold text-white">Type:</span> {ord.orderType} •{' '}
                       <span className="font-bold text-white">{ord.paymentMethod}</span>
                     </p>
+                    {ord.address && ord.address !== 'Store Pickup' && (
+                      <p>
+                        <span className="font-bold text-white">Address:</span> {ord.address}
+                        {ord.landmark ? ` (Landmark: ${ord.landmark})` : ''}
+                      </p>
+                    )}
+                    {ord.notes && (
+                      <p>
+                        <span className="font-bold text-white">Notes:</span> {ord.notes}
+                      </p>
+                    )}
                   </div>
 
                   <div className="bg-[#0B0B0D] border border-[#2A2A32] p-2.5 rounded-xl space-y-1 text-xs">
-                    {ord.items.map((it, idx) => (
-                      <div key={idx} className="flex justify-between">
+                    {(ord.items || []).map((it, idx) => (
+                      <div key={idx} className="flex justify-between gap-2">
                         <span className="text-white">
                           {it.quantity}x{' '}
                           <span className="text-[#FF8A00] font-bold">
@@ -769,8 +872,8 @@ export function StaffPortal({ onNavigate }) {
                           {it.nameEn}
                           {it.variantLabel ? ` (${it.variantLabel})` : ''}
                         </span>
-                        <span className="font-bold text-[#FF8A00]">
-                          {it.unitPrice * it.quantity} {currency}
+                        <span className="font-bold text-[#FF8A00] shrink-0">
+                          {roundCurrency(toSafeNumber(it.unitPrice) * toSafeNumber(it.quantity, 1))} {currency}
                         </span>
                       </div>
                     ))}
@@ -795,6 +898,11 @@ export function StaffPortal({ onNavigate }) {
                           const msg = buildWhatsAppOrderText({
                             ...ord,
                             storeName: storeSettings.nameEn,
+                            storeNameAr: storeSettings.nameAr,
+                            storePhone: storeSettings.displayPhone,
+                            storeLandline: storeSettings.landline,
+                            storeAddress: storeSettings.address,
+                            storeInstagram: storeSettings.instagram,
                             currency,
                           });
                           window.open(buildWhatsAppUrl(storeSettings.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
@@ -838,11 +946,19 @@ export function StaffPortal({ onNavigate }) {
             <div id="printable-receipt" className="space-y-3 text-xs text-[#1A1615]">
               <div className="text-center border-b border-dashed border-gray-300 pb-2.5">
                 <p className="font-extrabold text-sm uppercase">{storeSettings.nameEn}</p>
-                <p className="font-arabic font-bold text-xs">{storeSettings.nameAr}</p>
+                <p dir="rtl" className="font-arabic font-bold text-xs">{storeSettings.nameAr}</p>
                 <p className="text-[10px] text-gray-600 mt-0.5">{storeSettings.address}</p>
+                {storeSettings.addressAr && (
+                  <p dir="rtl" className="font-arabic text-[10px] text-gray-600">
+                    {storeSettings.addressAr}
+                  </p>
+                )}
                 <p className="text-[10px] text-gray-600">
                   Tel: {storeSettings.displayPhone} / {storeSettings.landline}
                 </p>
+                {storeSettings.instagram?.trim() && (
+                  <p className="text-[10px] text-gray-600">IG: {storeSettings.instagram}</p>
+                )}
               </div>
 
               <div className="space-y-0.5 text-[11px]">
@@ -866,7 +982,7 @@ export function StaffPortal({ onNavigate }) {
                 </div>
                 <div className="flex justify-between">
                   <span className="font-bold">Staff:</span>
-                  <span>{receiptOrder.staffName}</span>
+                  <span>{receiptOrder.staffName || 'Customer WhatsApp'}</span>
                 </div>
               </div>
 

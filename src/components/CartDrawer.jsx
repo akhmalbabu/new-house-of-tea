@@ -21,6 +21,7 @@ import {
 } from '../utils/whatsapp';
 import { OrderCheckoutForm, useCheckoutState } from './OrderCheckoutForm';
 import { MenuImage } from './MenuImage';
+import { roundCurrency, toSafeNumber } from '../utils/pricing';
 
 export function CartDrawer({ isOpen, onClose }) {
   const {
@@ -37,16 +38,17 @@ export function CartDrawer({ isOpen, onClose }) {
   const checkout = useCheckoutState('Delivery');
   const [placedOrder, setPlacedOrder] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [syncWarning, setSyncWarning] = useState('');
 
   if (!isOpen) return null;
 
   const brandColor = storeSettings.brandColor || '#E4002B';
   const currency = storeSettings.currency || 'DHS';
-  const configuredDeliveryFee = Number(storeSettings.deliveryFee ?? 5);
+  const configuredDeliveryFee = Math.max(0, roundCurrency(toSafeNumber(storeSettings.deliveryFee, 5)));
   const activeDeliveryFee = checkout.isDelivery ? configuredDeliveryFee : 0;
-  const grandTotal = cartTotal + activeDeliveryFee;
+  const grandTotal = roundCurrency(cartTotal + activeDeliveryFee);
 
-  const handleOrderOnWhatsApp = (details) => {
+  const handleOrderOnWhatsApp = async (details) => {
     if (cart.length === 0) return;
 
     const orderId = generateOrderId();
@@ -55,6 +57,11 @@ export function CartDrawer({ isOpen, onClose }) {
     const message = buildWhatsAppOrderText({
       orderId,
       storeName: storeSettings.nameEn,
+      storeNameAr: storeSettings.nameAr,
+      storePhone: storeSettings.displayPhone,
+      storeLandline: storeSettings.landline,
+      storeAddress: storeSettings.address,
+      storeInstagram: storeSettings.instagram,
       customerName: details.customerName,
       customerPhone: details.customerPhone,
       orderType: details.orderType,
@@ -70,7 +77,7 @@ export function CartDrawer({ isOpen, onClose }) {
 
     const whatsappUrl = buildWhatsAppUrl(storeSettings.whatsappNumber, message);
 
-    addOrder({
+    const saveResult = await addOrder({
       orderId,
       createdAt: new Date().toISOString(),
       timestamp,
@@ -86,9 +93,10 @@ export function CartDrawer({ isOpen, onClose }) {
       deliveryFee: details.deliveryFee,
       total: details.total,
       paymentMethod: 'WhatsApp / Cash on Delivery',
-      status: 'Sent to WhatsApp',
+      status: 'Pending',
     });
 
+    setSyncWarning(saveResult && !saveResult.ok ? saveResult.error || 'Could not sync order to cloud.' : '');
     setPlacedOrder({ orderId, message, whatsappUrl, total: details.total });
     clearCart();
     checkout.resetForm();
@@ -172,6 +180,11 @@ export function CartDrawer({ isOpen, onClose }) {
                 <p className="text-xs text-[#B3B3BD]">
                   Order <span className="font-bold text-[#FF8A00]">#{placedOrder.orderId}</span> ({placedOrder.total} {currency}) has been logged and prepared for WhatsApp (+{storeSettings.whatsappNumber}).
                 </p>
+                {syncWarning && (
+                  <p className="text-[11px] font-bold text-[#FF8A00] bg-[#E4002B]/15 border border-[#E4002B]/30 px-3 py-1.5 rounded-xl">
+                    Cloud notice: {syncWarning} You can still send your order directly on WhatsApp below.
+                  </p>
+                )}
               </div>
 
               <div className="app-card p-4 space-y-2">
@@ -261,7 +274,7 @@ export function CartDrawer({ isOpen, onClose }) {
                               {item.nameEn}
                               {item.variantLabel ? ` - ${item.variantLabel}` : ''}
                             </p>
-                            <p className="font-arabic text-[11px] text-[#B3B3BD] truncate">
+                            <p dir="rtl" className="font-arabic text-[11px] text-[#B3B3BD] truncate text-right">
                               {item.nameAr}
                             </p>
                           </div>
@@ -277,7 +290,7 @@ export function CartDrawer({ isOpen, onClose }) {
 
                         <div className="flex items-center justify-between mt-2">
                           <span className="text-base font-extrabold text-[#FF8A00]">
-                            {item.unitPrice * item.quantity} {currency}
+                            {roundCurrency(toSafeNumber(item.unitPrice) * toSafeNumber(item.quantity, 1))} {currency}
                           </span>
 
                           <div className="flex items-center gap-1 bg-[#0B0B0D] rounded-full p-0.5 border border-[#2A2A32]">
@@ -316,6 +329,7 @@ export function CartDrawer({ isOpen, onClose }) {
                 configuredDeliveryFee={configuredDeliveryFee}
                 currency={currency}
                 brandColor={brandColor}
+                storeInfo={storeSettings}
                 onSubmit={handleOrderOnWhatsApp}
               />
             </>

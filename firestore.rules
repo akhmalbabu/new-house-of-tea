@@ -1,0 +1,377 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: settings
+// Document ID: 'main' (all other IDs denied)
+// Fields:
+//   - value: map (required, <= 30 keys, must contain nameEn, whatsappNumber,
+//                 deliveryFee, currency; must NOT contain adminPassword)
+//
+// Collection: menuItems
+// Document ID: {itemId}
+// Fields:
+//   - itemNumber: string (required, 1..20 chars)
+//   - nameEn: string (required, 1..150 chars)
+//   - nameAr: string (required, 0..150 chars)
+//   - category: string (required, 1..60 chars)
+//   - description: string (optional, 0..1000 chars)
+//   - originalPrice: number (optional, 0..100000)
+//   - price: number (required, 0..100000)
+//   - isOfferPinned: bool (optional)
+//   - variants: list (optional, <= 50 entries)
+//   - badge: string (optional, 0..50 chars)
+//   - image: string (optional, 0..500000 chars, URL, relative path, or data:image/)
+//   - inStock: bool (required)
+//   - visible: bool (required)
+//
+// Collection: banners
+// Document ID: {bannerId}
+// Fields:
+//   - titleEn: string (required, 1..200 chars)
+//   - titleAr: string (optional, 0..200 chars)
+//   - subtitleEn: string (optional, 0..400 chars)
+//   - ctaText: string (optional, 0..60 chars)
+//   - badge: string (optional, 0..50 chars)
+//   - targetCategory: string (optional, 0..60 chars)
+//   - targetItemId: string (optional, 0..80 chars)
+//   - image: string (optional, 0..500000 chars, URL, relative path, or data:image/)
+//   - bgGradient: string (optional, 0..200 chars)
+//   - active: bool (required)
+//
+// Collection: metadata
+// Document ID: 'app' (all other IDs denied)
+// Fields:
+//   - initialized: bool (required)
+//   - importedAt: timestamp (required)
+//
+// Collection: staffProfiles
+// Document ID: {staffId} (Firebase Auth UID)
+// Fields:
+//   - email: string (required, immutable on update, valid email, <= 120 chars)
+//   - username: string (required, 1..80 chars)
+//   - name: string (required, 1..120 chars)
+//   - role: string (required, 1..80 chars)
+//   - active: bool (required)
+//
+// Collection: staffRoles
+// Document ID: {staffId} (Firebase Auth UID)
+// Fields:
+//   - role: string (required, must equal 'staff')
+//   - active: bool (required)
+//
+// Collection: orders
+// Document ID: {orderDocumentId}
+// Fields:
+//   - orderId: string (required, 1..64 chars)
+//   - source: string (required, 'customer' | 'staff')
+//   - createdAt: string (required, 1..64 chars)
+//   - timestamp: string (optional, 0..64 chars)
+//   - customerName: string (required, 1..120 chars)
+//   - customerPhone: string (required, 0..40 chars)
+//   - orderType: string (optional, 0..40 chars)
+//   - address: string (optional, 0..300 chars)
+//   - landmark: string (optional, 0..200 chars)
+//   - notes: string (optional, 0..500 chars)
+//   - paymentMethod: string (optional, 0..60 chars)
+//   - items: list (required, non-empty, <= 100 items)
+//   - subtotal: number (required, 0..100000)
+//   - deliveryFee: number (required, 0..10000)
+//   - total: number (required, 0..110000)
+//   - status: string (required; customer create: 'Pending';
+//                     staff create/update: 'Pending'|'Preparing'|'Ready'|'Completed')
+//   - staffId: string (optional, 0..128 chars; required == request.auth.uid for staff create)
+//   - staffUsername: string (optional, 0..80 chars)
+//   - staffName: string (optional, 0..120 chars)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny at root for all unspecified paths.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Admin is authenticated by Firebase Auth email (do not require email_verified
+    // since the admin account may be created directly in Firebase Console).
+    function isAdmin() {
+      return isAuthenticated()
+        && 'email' in request.auth.token
+        && request.auth.token.email == 'admin@hft.com';
+    }
+
+    // Active staff must have a staffRoles/{uid} record with role == 'staff' and active == true.
+    function isStaff() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/staffRoles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staffRoles/$(request.auth.uid)).data.role == 'staff'
+        && get(/databases/$(database)/documents/staffRoles/$(request.auth.uid)).data.active == true;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function validStringLength(data, field, minLen, maxLen) {
+      return data[field] is string
+        && data[field].size() >= minLen
+        && data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data)
+        || (data[field] is string
+            && data[field].size() >= minLen
+            && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data)
+        || (data[field] is number
+            && data[field] >= minVal
+            && data[field] <= maxVal);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidImageRef(img) {
+      return img is string
+        && img.size() <= 500000
+        && (img.size() == 0 || img.matches("^(https?://|/|data:image/).*"));
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidSettings(data) {
+      return hasOnlyAllowedFields(data, ['value'])
+        && hasRequiredFields(data, ['value'])
+        && data.value is map
+        && data.value.size() <= 30
+        && !('adminPassword' in data.value)
+        && data.value.keys().hasAll(['nameEn', 'whatsappNumber', 'deliveryFee', 'currency'])
+        && data.value.nameEn is string
+        && data.value.nameEn.size() >= 1
+        && data.value.nameEn.size() <= 200
+        && data.value.whatsappNumber is string
+        && data.value.whatsappNumber.size() <= 30
+        && data.value.currency is string
+        && data.value.currency.size() >= 1
+        && data.value.currency.size() <= 20
+        && data.value.deliveryFee is number
+        && data.value.deliveryFee >= 0
+        && data.value.deliveryFee <= 10000;
+    }
+
+    function isValidMenuItem(data) {
+      return hasOnlyAllowedFields(data, [
+          'itemNumber', 'nameEn', 'nameAr', 'category', 'description',
+          'originalPrice', 'price', 'isOfferPinned', 'variants',
+          'badge', 'image', 'inStock', 'visible'
+        ])
+        && hasRequiredFields(data, [
+          'itemNumber', 'nameEn', 'nameAr', 'category', 'price', 'inStock', 'visible'
+        ])
+        && validStringLength(data, 'itemNumber', 1, 20)
+        && validStringLength(data, 'nameEn', 1, 150)
+        && validStringLength(data, 'nameAr', 0, 150)
+        && validStringLength(data, 'category', 1, 60)
+        && isValidOptionalString(data, 'description', 0, 1000)
+        && isValidOptionalNumber(data, 'originalPrice', 0, 100000)
+        && data.price is number && data.price >= 0 && data.price <= 100000
+        && isValidOptionalBool(data, 'isOfferPinned')
+        && (!('variants' in data) || (data.variants is list && data.variants.size() <= 50))
+        && isValidOptionalString(data, 'badge', 0, 50)
+        && (!('image' in data) || isValidImageRef(data.image))
+        && data.inStock is bool
+        && data.visible is bool;
+    }
+
+    function isValidBanner(data) {
+      return hasOnlyAllowedFields(data, [
+          'titleEn', 'titleAr', 'subtitleEn', 'ctaText', 'badge',
+          'targetCategory', 'targetItemId', 'image', 'bgGradient', 'active'
+        ])
+        && hasRequiredFields(data, ['titleEn', 'active'])
+        && validStringLength(data, 'titleEn', 1, 200)
+        && isValidOptionalString(data, 'titleAr', 0, 200)
+        && isValidOptionalString(data, 'subtitleEn', 0, 400)
+        && isValidOptionalString(data, 'ctaText', 0, 60)
+        && isValidOptionalString(data, 'badge', 0, 50)
+        && isValidOptionalString(data, 'targetCategory', 0, 60)
+        && isValidOptionalString(data, 'targetItemId', 0, 80)
+        && (!('image' in data) || isValidImageRef(data.image))
+        && isValidOptionalString(data, 'bgGradient', 0, 200)
+        && data.active is bool;
+    }
+
+    function isValidMetadata(data) {
+      return hasOnlyAllowedFields(data, ['initialized', 'importedAt'])
+        && hasRequiredFields(data, ['initialized', 'importedAt'])
+        && data.initialized is bool
+        && data.importedAt is timestamp;
+    }
+
+    function isValidStaffProfile(data) {
+      return hasOnlyAllowedFields(data, ['email', 'username', 'name', 'role', 'active'])
+        && hasRequiredFields(data, ['email', 'username', 'name', 'role', 'active'])
+        && isValidEmail(data.email) && data.email.size() <= 120
+        && validStringLength(data, 'username', 1, 80)
+        && validStringLength(data, 'name', 1, 120)
+        && validStringLength(data, 'role', 1, 80)
+        && data.active is bool;
+    }
+
+    function isValidStaffRole(data) {
+      return hasOnlyAllowedFields(data, ['role', 'active'])
+        && hasRequiredFields(data, ['role', 'active'])
+        && data.role == 'staff'
+        && data.active is bool;
+    }
+
+    function isValidOrder(data) {
+      return hasOnlyAllowedFields(data, [
+          'orderId', 'source', 'createdAt', 'timestamp',
+          'customerName', 'customerPhone', 'orderType',
+          'address', 'landmark', 'notes', 'paymentMethod',
+          'items', 'subtotal', 'deliveryFee', 'total', 'status',
+          'staffId', 'staffUsername', 'staffName'
+        ])
+        && hasRequiredFields(data, [
+          'orderId', 'source', 'createdAt', 'customerName', 'customerPhone',
+          'items', 'subtotal', 'deliveryFee', 'total', 'status'
+        ])
+        && validStringLength(data, 'orderId', 1, 64)
+        && data.source is string && data.source in ['customer', 'staff']
+        && validStringLength(data, 'createdAt', 1, 64)
+        && isValidOptionalString(data, 'timestamp', 0, 64)
+        && validStringLength(data, 'customerName', 1, 120)
+        && validStringLength(data, 'customerPhone', 0, 40)
+        && isValidOptionalString(data, 'orderType', 0, 40)
+        && isValidOptionalString(data, 'address', 0, 300)
+        && isValidOptionalString(data, 'landmark', 0, 200)
+        && isValidOptionalString(data, 'notes', 0, 500)
+        && isValidOptionalString(data, 'paymentMethod', 0, 60)
+        && isValidOptionalString(data, 'staffId', 0, 128)
+        && isValidOptionalString(data, 'staffUsername', 0, 80)
+        && isValidOptionalString(data, 'staffName', 0, 120)
+        && data.items is list
+        && data.items.size() > 0
+        && data.items.size() <= 100
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000
+        && data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 10000
+        && data.total is number && data.total >= 0 && data.total <= 110000
+        && validStringLength(data, 'status', 1, 40);
+    }
+
+    function isValidOrderStatus(status) {
+      return status in ['Pending', 'Preparing', 'Ready', 'Completed'];
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /settings/{settingId} {
+      allow read: if settingId == 'main';
+      allow create, update: if isAdmin() && settingId == 'main' && isValidSettings(request.resource.data);
+      allow delete: if isAdmin() && settingId == 'main';
+    }
+
+    match /menuItems/{itemId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidMenuItem(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /banners/{bannerId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidBanner(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /metadata/{metadataId} {
+      allow read: if metadataId == 'app';
+      allow create, update: if isAdmin() && metadataId == 'app' && isValidMetadata(request.resource.data);
+      allow delete: if isAdmin() && metadataId == 'app';
+    }
+
+    match /staffProfiles/{staffId} {
+      allow get: if isAdmin() || isOwner(staffId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidStaffProfile(request.resource.data);
+      allow update: if isAdmin()
+        && isValidStaffProfile(request.resource.data)
+        && request.resource.data.email == resource.data.email;
+      allow delete: if isAdmin();
+    }
+
+    match /staffRoles/{staffId} {
+      allow get: if isAdmin() || isOwner(staffId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidStaffRole(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /orders/{orderDocumentId} {
+      // Admin and active staff can read/list all orders (customer + staff orders).
+      allow get, list: if isAdmin() || isStaff();
+
+      // Public customers create customer orders with status 'Pending' (no staff fields).
+      // Active staff create staff orders scoped to their own UID with valid POS status.
+      // Admin can create any valid order.
+      allow create: if isValidOrder(request.resource.data) && (
+        (isAdmin() && (isValidOrderStatus(request.resource.data.status) || request.resource.data.status == 'Sent to WhatsApp'))
+        || (request.resource.data.source == 'customer'
+            && request.resource.data.status == 'Pending'
+            && !('staffId' in request.resource.data)
+            && !('staffUsername' in request.resource.data)
+            && !('staffName' in request.resource.data))
+        || (isStaff()
+            && request.resource.data.source == 'staff'
+            && 'staffId' in request.resource.data
+            && request.resource.data.staffId == request.auth.uid
+            && isValidOrderStatus(request.resource.data.status))
+      );
+
+      // Admin can update any valid order.
+      // Active staff can ONLY update the 'status' field to a valid status.
+      allow update: if isValidOrder(request.resource.data) && (
+        (isAdmin() && (isValidOrderStatus(request.resource.data.status) || request.resource.data.status == 'Sent to WhatsApp'))
+        || (isStaff()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+            && isValidOrderStatus(request.resource.data.status))
+      );
+
+      allow delete: if isAdmin();
+    }
+  }
+}

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Minus, Plus, Check, ShoppingCart, MessageCircle } from 'lucide-react';
 import { formatItemNumber } from '../utils/whatsapp';
-import { getVariantPricing, getItemPricing } from '../utils/pricing';
+import { getVariantPricing, getItemPricing, roundCurrency } from '../utils/pricing';
 import { MenuImage } from './MenuImage';
 
 export function VariantBottomSheet({
@@ -30,9 +30,9 @@ export function VariantBottomSheet({
     ? getVariantPricing(selectedVariant, 0)
     : getItemPricing(item);
 
-  const lineTotal = activePricing.dealPrice * qty;
-  const lineOriginalTotal = activePricing.originalPrice * qty;
-  const lineSavedTotal = activePricing.savedAmount * qty;
+  const lineTotal = roundCurrency(activePricing.dealPrice * qty);
+  const lineOriginalTotal = roundCurrency(activePricing.originalPrice * qty);
+  const lineSavedTotal = roundCurrency(activePricing.savedAmount * qty);
   const itemNum = formatItemNumber(item);
 
   const handleConfirmCart = () => {
@@ -90,7 +90,7 @@ export function VariantBottomSheet({
             <h3 className="text-base sm:text-lg font-extrabold leading-snug text-white">
               [{itemNum}] {item.nameEn}
             </h3>
-            <p className="font-arabic text-sm text-[#B3B3BD] font-semibold">
+            <p dir="rtl" className="font-arabic text-sm text-[#B3B3BD] font-semibold text-right">
               {item.nameAr}
             </p>
             <div className="flex items-baseline gap-2 pt-0.5">

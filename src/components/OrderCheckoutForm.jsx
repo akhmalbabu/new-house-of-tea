@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { MapPin, Store, AlertCircle, MessageCircle } from 'lucide-react';
+import { roundCurrency, toSafeNumber } from '../utils/pricing';
 
 export function useCheckoutState(defaultOrderType = 'Delivery') {
   const [customerName, setCustomerName] = useState('');
@@ -61,6 +62,7 @@ export function OrderCheckoutForm({
   configuredDeliveryFee = 5,
   currency = 'DHS',
   brandColor = '#E4002B',
+  storeInfo = null,
   onSubmit,
   showSubmitButton = false,
 }) {
@@ -86,8 +88,10 @@ export function OrderCheckoutForm({
     isDelivery,
   } = checkout;
 
-  const activeDeliveryFee = isDelivery ? Number(configuredDeliveryFee ?? 5) : 0;
-  const grandTotal = Number(subtotal || 0) + activeDeliveryFee;
+  const parsedDeliveryFee = Math.max(0, toSafeNumber(configuredDeliveryFee, 5));
+  const activeDeliveryFee = isDelivery ? roundCurrency(parsedDeliveryFee) : 0;
+  const cleanSubtotal = roundCurrency(toSafeNumber(subtotal, 0));
+  const grandTotal = roundCurrency(cleanSubtotal + activeDeliveryFee);
 
   const showError = (field) => Boolean((touched[field] || attemptedSubmit) && errors[field]);
 
@@ -102,7 +106,7 @@ export function OrderCheckoutForm({
       address: isDelivery ? address.trim() : 'Store Pickup',
       landmark: isDelivery ? landmark.trim() : '',
       notes: notes.trim(),
-      subtotal: Number(subtotal || 0),
+      subtotal: cleanSubtotal,
       deliveryFee: activeDeliveryFee,
       total: grandTotal,
     });
@@ -124,7 +128,7 @@ export function OrderCheckoutForm({
             {
               id: 'Delivery',
               icon: MapPin,
-              label: `Delivery (+${Number(configuredDeliveryFee ?? 5)} ${currency})`,
+              label: `Delivery (+${parsedDeliveryFee} ${currency})`,
             },
             {
               id: 'Pickup',
@@ -139,7 +143,7 @@ export function OrderCheckoutForm({
                 key={opt.id}
                 type="button"
                 onClick={() => setOrderType(opt.id)}
-                className={`py-2.5 px-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`py-2.5 px-2 sm:px-2.5 rounded-xl text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                   active
                     ? 'bg-[#16161A] text-white border border-[#FF6B00]/60 shadow-sm'
                     : 'text-[#B3B3BD] hover:text-white'
@@ -205,8 +209,8 @@ export function OrderCheckoutForm({
           </div>
         </div>
 
-        {/* Mandatory Delivery Address & Optional Landmark */}
-        {isDelivery && (
+        {/* Mandatory Delivery Address & Optional Landmark, or Store Pickup Location */}
+        {isDelivery ? (
           <div className="space-y-3">
             <div>
               <label className="block text-[11px] font-bold text-[#B3B3BD] mb-1">
@@ -246,7 +250,27 @@ export function OrderCheckoutForm({
               />
             </div>
           </div>
-        )}
+        ) : storeInfo ? (
+          <div className="p-3 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] space-y-1 text-[11px]">
+            <p className="font-extrabold text-white">
+              Pickup at: {storeInfo.nameEn}
+            </p>
+            {storeInfo.nameAr && (
+              <p dir="rtl" className="font-arabic font-bold text-[#FF8A00] text-right">
+                {storeInfo.nameAr}
+              </p>
+            )}
+            <p className="text-[#B3B3BD]">{storeInfo.address}</p>
+            {storeInfo.addressAr && (
+              <p dir="rtl" className="font-arabic text-[#B3B3BD] text-right">
+                {storeInfo.addressAr}
+              </p>
+            )}
+            <p className="text-[#FF8A00] font-bold">
+              {storeInfo.displayPhone} / {storeInfo.landline}
+            </p>
+          </div>
+        ) : null}
 
         {/* Special Notes explicitly labeled (Optional) */}
         <div>
@@ -271,7 +295,7 @@ export function OrderCheckoutForm({
         <div className="flex items-center justify-between text-xs text-[#B3B3BD]">
           <span>Subtotal</span>
           <span className="font-bold text-white">
-            {subtotal} {currency}
+            {cleanSubtotal} {currency}
           </span>
         </div>
         <div className="flex items-center justify-between text-xs text-[#B3B3BD]">

@@ -3,9 +3,11 @@ import React from 'react';
 export function BrandLogo({
   compact = false,
   brandColor = '#E4002B',
-  storeName = 'New House of Tea',
-  nameAr = 'نيو هاوس أوف تي',
+  storeName = 'New House of Tea Cafeteria',
+  nameAr = 'كافتيريا نيو هوس اوف تي',
 }) {
+  const isArabicSubtitle = /[\u0600-\u06FF]/.test(nameAr || '');
+
   return (
     <div className="flex items-center gap-2.5 min-w-0">
       <div
@@ -48,9 +50,14 @@ export function BrandLogo({
               {storeName}
             </span>
           </div>
-          <p className="font-arabic text-[12px] font-bold truncate text-[#FF8A00]">
-            {nameAr}
-          </p>
+          {nameAr && (
+            <p
+              dir={isArabicSubtitle ? 'rtl' : 'ltr'}
+              className={`${isArabicSubtitle ? 'font-arabic text-right' : ''} text-[12px] font-bold truncate text-[#FF8A00]`}
+            >
+              {nameAr}
+            </p>
+          )}
         </div>
       )}
     </div>
