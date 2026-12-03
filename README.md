@@ -1,51 +1,60 @@
-# ☕ New House of Tea Cafeteria | كافتيريا نيو هوس اوف تي
+<div align="center">
+  <h1>☕ New House of Tea Cafeteria</h1>
+  <h3>كافتيريا نيو هوس اوف تي</h3>
+  <p>Bilingual English &amp; Arabic Digital Cafeteria Menu, Real-Time Order System &amp; Installable PWA</p>
 
-**A bilingual (English & Arabic) digital cafeteria menu and real-time ordering system, designed for mobile-first use.**
+  <a href="https://menu.newhouseoftea.workers.dev/"><img src="https://img.shields.io/badge/Live%20Website-Visit%20the%20menu-0A7F54?logo=cloudflare" alt="Live Website"></a>
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=20232A" alt="React">
+  <img src="https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white" alt="Vite">
+  <img src="https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS">
+  <img src="https://img.shields.io/badge/Firebase-Firestore%20%26%20Auth-FFCA28?logo=firebase&logoColor=20232A" alt="Firebase">
+  <img src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white" alt="Cloudflare">
+  <img src="https://img.shields.io/badge/PWA-Installability%20pending-5A0FC8?logo=pwa&logoColor=white" alt="PWA">
+</div>
 
-[![Live Website](https://img.shields.io/badge/Live%20Website-Visit%20the%20menu-0A7F54?logo=cloudflare)](https://menu.newhouseoftea.workers.dev/)
-![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=20232A)
-![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?logo=tailwindcss&logoColor=white)
-![Firebase](https://img.shields.io/badge/Firebase-Realtime%20data-FFCA28?logo=firebase&logoColor=20232A)
-![Cloudflare](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)
-![PWA](https://img.shields.io/badge/PWA-Installability%20not%20configured-5A0FC8?logo=pwa&logoColor=white)
+## Overview & key features
 
-## Overview
+New House of Tea Cafeteria is a bilingual digital storefront and real-time ordering system. Customers browse an English and Arabic menu, select available product variants, and prepare itemized WhatsApp orders. Firebase powers live data synchronization and authenticated operations.
 
-New House of Tea Cafeteria brings its bilingual menu and ordering workflow to a fast, mobile-first web application. Customers can browse menu items, choose available variants, and send an itemized order through WhatsApp. Store operators manage menu content and order progress with Firebase-authenticated tools.
+| Feature | Description |
+| --- | --- |
+| Bilingual menu | English and Arabic (RTL) storefront with 51 optimized `.webp` menu images, numbered `#01`–`#51`, and dynamic size or piece variants. |
+| Live menu and order sync | Firebase Firestore `onSnapshot` synchronization for menu, pricing, availability, store settings, and orders across connected devices. |
+| Role-based operations | Firebase-authenticated management and live order tracking through `Pending` → `Preparing` → `Ready` → `Completed`. |
+| WhatsApp checkout | Generates itemized customer orders for `056-319 3914` / `07-235 9914`. |
+| PWA | Mobile-first experience. The current repository does not include a web app manifest or service-worker registration, so browser installation is not yet configured. |
 
 ## Cloud architecture
 
 ```text
-GitHub (source control & CI/CD)
-          |
-          +----> Cloudflare (global edge hosting & CDN)
-          |
-          +----> Google Firebase (real-time Firestore sync & admin authentication)
++----------------------------------+
+| GitHub                           |
+| akhmalbabu/new-house-of-tea       |
+| Source control and CI/CD         |
++----------------+-----------------+
+                 |
+                 v
++----------------+-----------------+       +------------------------------+
+| Cloudflare Workers / Pages       |------>| Google Firebase              |
+| menu.newhouseoftea.workers.dev   |       | Firestore (live sync) & Auth |
+| Global edge hosting and CDN     |       +------------------------------+
++----------------------------------+
 ```
 
-GitHub changes are built with Vite and automatically deployed to Cloudflare Workers. Firebase provides live Firestore data and authentication; the storefront reads menu and store updates as they change.
+GitHub is connected to the Cloudflare deployment pipeline. The Vite production build is served at the live storefront, while Firebase provides Firestore synchronization and Authentication.
 
-## Key features
+## Tech stack
 
-- **Bilingual storefront (EN / AR):** English and right-to-left Arabic menu content, with 51 optimized WebP product images (`#01`–`#51`) and dynamic size or piece variants.
-- **Real-time cloud sync:** Firebase Firestore `onSnapshot` listeners keep menu, pricing, stock, store settings, and orders synchronized.
-- **Role-based operations:** Firebase-authenticated administration and a live staff order portal support the order flow from `Pending` to `Preparing`, `Ready`, and `Completed`.
-- **Direct WhatsApp ordering:** Itemized order details are prepared for WhatsApp checkout at `056-319 3914` / `07-235 9914`.
-- **Mobile-first delivery:** Responsive storefront served through Cloudflare edge infrastructure. PWA installation is not currently configured: this repository has no web app manifest or service-worker registration.
-
-## Technology stack
-
-| Area | Technology |
+| Layer | Technology |
 | --- | --- |
-| UI | React 19 |
-| Build tooling | Vite 6 |
+| Frontend | React 19 |
+| Build | Vite 6 |
 | Styling | Tailwind CSS 4 |
-| Authentication and live data | Firebase Authentication and Cloud Firestore |
-| Hosting and edge delivery | Cloudflare Workers |
-| Product imagery | Optimized WebP |
+| Database | Firebase Cloud Firestore |
+| Authentication | Firebase Authentication |
+| Hosting and CDN | Cloudflare Workers |
 | Ordering | WhatsApp |
-| Application format | Mobile-first React web app; PWA installation is not configured |
+| Images | Optimized WebP |
 
 ## Project structure
 
@@ -58,48 +67,46 @@ GitHub changes are built with Vite and automatically deployed to Cloudflare Work
 ├── public/
 │   ├── _headers
 │   ├── _redirects
-│   └── images/                 # Product images 01.webp–51.webp
+│   └── images/                 # 01.webp through 51.webp
 └── src/
     ├── App.jsx
     ├── main.jsx
-    ├── firebase.js             # Firebase client configuration
+    ├── firebase.js             # Firebase web app configuration
     ├── index.css
-    ├── components/             # Storefront, cart, checkout, and menu UI
+    ├── components/             # Menu, cart, checkout, and storefront UI
     ├── data/                   # Initial menu and store data
-    ├── pages/                  # Customer, admin, and staff experiences
+    ├── pages/                  # Customer and role-based operations
     └── utils/                  # Pricing, store state, and WhatsApp helpers
 ```
 
-## Local development
+## Local development & store details
 
-### Prerequisites
+### Requirements
 
 - Node.js and npm
 - A Firebase project with a web app, Cloud Firestore, and Firebase Authentication enabled
 
-### Setup
+### Run locally
 
-1. Install dependencies:
+```sh
+git clone https://github.com/akhmalbabu/new-house-of-tea.git
+cd new-house-of-tea
+npm install
+npm run dev
+```
 
-   ```sh
-   npm install
-   ```
+The Firebase web app configuration is in `src/firebase.js`. For a different Firebase project, use its web app configuration there. This client-side configuration is not a service-account credential; never put service-account private keys or other private credentials in browser code. Publish and maintain `firestore.rules` in the Firebase Console to protect database access.
 
-2. Configure Firebase. The Firebase **web app** configuration is defined in `src/firebase.js`; use the values for your Firebase project there. This client-side configuration identifies the Firebase project and is not a service-account credential. Never put service-account private keys, passwords, or other private credentials in browser code. Review and publish `firestore.rules` in the Firebase Console to protect database access.
+Build and preview the production bundle:
 
-3. Start the local development server:
+```sh
+npm run build
+npm run preview
+```
 
-   ```sh
-   npm run dev
-   ```
+### Cafeteria details
 
-4. Create and locally preview a production build:
-
-   ```sh
-   npm run build
-   npm run preview
-   ```
-
-## Deployment
-
-The production site is hosted on Cloudflare Workers. GitHub is connected to the Cloudflare deployment pipeline; pushing an approved change to its configured deployment branch triggers the production build and deployment. The Vite production output is generated in `dist/`.
+- **Address:** Opp. Al Naeem Mall / Carrefour, Al Dhait Airport Road, Ras Al Khaimah, UAE
+- **Phone:** 056-319 3914 | 07-235 9914
+- **Instagram:** @newhouseoftea_rak
+- **Live Website:** [https://menu.newhouseoftea.workers.dev/](https://menu.newhouseoftea.workers.dev/)
