@@ -181,10 +181,20 @@ body {
     line-height: 1.3 !important;
   }
 
+  #thermal-receipt .thermal-logo-wrap,
+  #thermal-receipt img,
+  #thermal-receipt .thermal-logo {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  #thermal-receipt img,
   #thermal-receipt .thermal-logo {
     width: 68px !important;
     height: auto !important;
     object-fit: contain !important;
-    filter: grayscale(100%) contrast(260%) brightness(80%) !important;
+    filter: grayscale(100%) contrast(320%) brightness(115%) !important;
   }
 }

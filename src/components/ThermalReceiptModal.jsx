@@ -88,11 +88,13 @@ export function ThermalReceiptModal({
           </p>
 
           {/* Monochrome HFC Emblem */}
-          <img
-            src="/logo.webp"
-            alt="HFC Logo"
-            className="thermal-logo mx-auto my-1.5 w-[68px] h-auto object-contain grayscale contrast-[2.6] brightness-80"
-          />
+          <div className="thermal-logo-wrap bg-white flex justify-center my-1.5">
+            <img
+              src="/logo.webp"
+              alt="HFC Logo"
+              className="thermal-logo w-[68px] h-auto object-contain bg-white grayscale contrast-[3.2] brightness-[1.15]"
+            />
+          </div>
 
           {/* Cafeteria Header */}
           <div className="text-center pb-2 border-b border-black space-y-0.5">
