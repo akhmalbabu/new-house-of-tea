@@ -403,7 +403,7 @@ export function CustomerStorefront({ onNavigate }) {
 
           {/* Collapsible Filter Chips */}
           {showFilters && (activeTab === 'home' || activeTab === 'menu') && (
-            <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto overscroll-x-contain no-scrollbar pb-0.5">
               {[
                 { id: 'all', label: 'All Items' },
                 { id: 'deals', label: 'Hot Offers & Deals' },
@@ -456,7 +456,7 @@ export function CustomerStorefront({ onNavigate }) {
                 <div
                   ref={bannerScrollRef}
                   onScroll={handleBannerScroll}
-                  className="flex overflow-x-auto snap-x snap-mandatory no-scrollbar rounded-[20px] shadow-xl border border-[#2A2A32]"
+                  className="flex overflow-x-auto overscroll-x-contain snap-x snap-mandatory no-scrollbar rounded-[20px] shadow-xl border border-[#2A2A32]"
                 >
                   {activeBanners.map((banner) => (
                     <div
@@ -541,7 +541,7 @@ export function CustomerStorefront({ onNavigate }) {
                 </span>
               </div>
 
-              <div className="flex items-start gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2 -mx-4 px-4">
+              <div className="flex items-start gap-3 sm:gap-4 overflow-x-auto overscroll-x-contain no-scrollbar pb-2 -mx-4 px-4">
                 {CATEGORIES.map((cat) => {
                   const isActive = selectedCategory === cat.id;
                   return (

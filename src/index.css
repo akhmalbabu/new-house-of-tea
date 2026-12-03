@@ -31,14 +31,21 @@
 html,
 body {
   width: 100%;
-  max-width: 100vw;
-  overflow-x: hidden;
+  max-width: 100%;
+  overflow-x: clip;
+  overflow-y: visible;
+  height: auto;
+  min-height: 100%;
   -webkit-text-size-adjust: 100%;
   background-color: #0B0B0D;
   color: #FFFFFF;
   font-family: var(--font-sans);
   overscroll-behavior-y: contain;
   color-scheme: dark;
+}
+
+#root > div {
+  overflow-x: clip;
 }
 
 .font-arabic {
@@ -57,7 +64,6 @@ body {
 
 .app-card-hover {
   transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s ease;
-  will-change: transform;
 }
 
 .app-card-hover:hover {

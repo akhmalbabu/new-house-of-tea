@@ -1,5 +1,6 @@
-const STATIC_CACHE = 'nhot-static-v1';
-const HTML_CACHE = 'nhot-html-v1';
+const CACHE_NAME = 'nhot-v3';
+const STATIC_CACHE = `${CACHE_NAME}-static`;
+const HTML_CACHE = `${CACHE_NAME}-html`;
 const ACTIVE_CACHES = new Set([STATIC_CACHE, HTML_CACHE]);
 
 const STATIC_ASSET_PATTERN = /\.(?:webp|png|jpe?g|svg|ico|woff2?|js|css)$/i;
