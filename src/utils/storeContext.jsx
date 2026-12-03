@@ -33,10 +33,12 @@ import {
 const STORAGE_NAMESPACE = 'nhot_prod_v1';
 const CART_STORAGE_KEY = `${STORAGE_NAMESPACE}_cart`;
 const CUSTOMER_DETAILS_KEY = 'nhot_customer_details';
+const CUSTOMER_ORDER_HISTORY_KEY = 'nhot_customer_order_history';
 const SOUND_PREF_KEY = 'nhot_pos_sound_enabled';
 const PRESERVED_STORAGE_KEYS = new Set([
   CART_STORAGE_KEY,
   CUSTOMER_DETAILS_KEY,
+  CUSTOMER_ORDER_HISTORY_KEY,
   SOUND_PREF_KEY,
 ]);
 const LEGACY_STORAGE_KEYS = new Set([
@@ -157,6 +159,8 @@ function cloudSafeOrder(order) {
     const dealPrice = Number(roundCurrency(toSafeNumber(entry.unitPrice ?? entry.price, 0)));
     const rawOriginal = Number(roundCurrency(toSafeNumber(entry.originalPrice, dealPrice)));
     const originalPrice = rawOriginal > dealPrice ? rawOriginal : dealPrice;
+    const qty = Math.max(1, Math.round(toSafeNumber(entry.quantity ?? entry.qty, 1)));
+    const variantStr = String(entry.variantLabel ?? entry.variant ?? '');
     return {
       cartKey: String(entry.cartKey || `${entry.itemId || 'item'}::${entry.variantId || 'default'}`),
       itemId: String(entry.itemId || ''),
@@ -164,11 +168,13 @@ function cloudSafeOrder(order) {
       nameEn: String(entry.nameEn || ''),
       nameAr: String(entry.nameAr || ''),
       variantId: String(entry.variantId || 'default'),
-      variantLabel: String(entry.variantLabel || ''),
+      variant: variantStr,
+      variantLabel: variantStr,
       unitPrice: dealPrice,
       price: dealPrice,
       originalPrice,
-      quantity: Math.max(1, Math.round(toSafeNumber(entry.quantity, 1))),
+      qty,
+      quantity: qty,
     };
   });
 
@@ -184,7 +190,7 @@ function cloudSafeOrder(order) {
     customerPhone: String(order.customerPhone || '').trim(),
     orderType: String(order.orderType || (source === 'staff' ? 'Counter / POS' : 'Delivery')),
     notes: String(order.notes || '').trim(),
-    paymentMethod: String(order.paymentMethod || 'Cash'),
+    paymentMethod: String(order.paymentMethod || 'Cash on Delivery'),
     items: safeItems,
     subtotal: Number(roundCurrency(toSafeNumber(order.subtotal, 0))),
     deliveryFee: Number(roundCurrency(toSafeNumber(order.deliveryFee, 0))),
@@ -193,8 +199,8 @@ function cloudSafeOrder(order) {
   };
 
   if (source === 'customer') {
-    if (order.address !== undefined) safe.address = String(order.address || '');
-    if (order.landmark !== undefined) safe.landmark = String(order.landmark || '');
+    safe.address = String(order.address || '');
+    safe.landmark = String(order.landmark || '');
   } else {
     safe.staffId = String(order.staffId || '');
     safe.staffUsername = String(order.staffUsername || '');
@@ -748,25 +754,42 @@ export function StoreProvider({ children }) {
     [runCloudAction]
   );
 
-  const addOrder = useCallback(
-    async (order) => {
-      if (!db) {
-        setCloudError(firebaseConfigError);
-        return { ok: false, error: firebaseConfigError };
-      }
-      try {
-        const safeOrder = cloudSafeOrder(order);
-        const docRef = await addDoc(collection(db, 'orders'), safeOrder);
+  const addOrder = useCallback(async (order) => {
+    if (!db) {
+      setCloudError(firebaseConfigError);
+      return { ok: false, error: firebaseConfigError };
+    }
+    try {
+      const safeOrder = cloudSafeOrder(order);
+      if (safeOrder.source === 'customer' && safeOrder.orderId) {
+        const orderRef = doc(db, 'orders', safeOrder.orderId);
+        const writePromise = setDoc(orderRef, safeOrder);
+        // Prevent unhandled rejection if the 2.5s timeout resolves before Firestore finishes.
+        writePromise.catch(() => {});
+
+        const outcome = await Promise.race([
+          writePromise.then(() => ({ status: 'saved' })),
+          new Promise((resolve) =>
+            setTimeout(() => resolve({ status: 'timeout' }), 2500)
+          ),
+        ]);
         setCloudError('');
-        return { ok: true, order: { ...safeOrder, firestoreId: docRef.id } };
-      } catch (error) {
-        const message = error?.message || describeFirebaseError(error);
-        setCloudError(message);
-        return { ok: false, error: message };
+        return {
+          ok: true,
+          timedOut: outcome.status === 'timeout',
+          order: { ...safeOrder, firestoreId: safeOrder.orderId },
+        };
       }
-    },
-    []
-  );
+
+      const docRef = await addDoc(collection(db, 'orders'), safeOrder);
+      setCloudError('');
+      return { ok: true, order: { ...safeOrder, firestoreId: docRef.id } };
+    } catch (error) {
+      const message = error?.message || describeFirebaseError(error);
+      setCloudError(message);
+      return { ok: false, error: message };
+    }
+  }, []);
 
   const updateOrderStatus = useCallback(
     async (orderId, status) => {

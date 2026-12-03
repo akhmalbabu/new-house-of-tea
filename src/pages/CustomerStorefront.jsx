@@ -20,18 +20,25 @@ import {
   Check,
   Flame,
   Download,
+  Receipt,
+  RotateCcw,
 } from 'lucide-react';
 import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
 import { usePwaInstall } from '../utils/usePwaInstall';
+import {
+  readCustomerOrderHistory,
+  subscribeCustomerOrderHistory,
+} from '../utils/customerOrderHistory';
 import { BrandLogo } from '../components/BrandLogo';
 import { VariantBottomSheet } from '../components/VariantBottomSheet';
 import { CartDrawer } from '../components/CartDrawer';
 import { QuickOrderModal } from '../components/QuickOrderModal';
+import { CustomerBillModal } from '../components/CustomerBillModal';
 import { MenuImage } from '../components/MenuImage';
 import { ProductCard } from '../components/ProductCard';
-import { formatItemNumber, sortItemsByNumber } from '../utils/whatsapp';
-import { getItemPricing, isHotOfferItem } from '../utils/pricing';
+import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
+import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
 
 function BannerSkeleton() {
   return (
@@ -107,8 +114,14 @@ export function CustomerStorefront({ onNavigate }) {
   const [cartOpen, setCartOpen] = useState(false);
   const [variantSheet, setVariantSheet] = useState({ item: null, mode: 'cart' });
   const [quickOrderPayload, setQuickOrderPayload] = useState(null);
+  const [orderHistory, setOrderHistory] = useState(readCustomerOrderHistory);
+  const [selectedBillOrder, setSelectedBillOrder] = useState(null);
   const [toast, setToast] = useState(null);
   const [activeBannerIdx, setActiveBannerIdx] = useState(0);
+
+  useEffect(() => {
+    return subscribeCustomerOrderHistory(setOrderHistory);
+  }, []);
 
   const searchInputRef = useRef(null);
   const bannerScrollRef = useRef(null);
@@ -238,6 +251,64 @@ export function CustomerStorefront({ onNavigate }) {
     showToastMsg(`Added ${qty}x [${formatItemNumber(item)}] ${item.nameEn}`);
   };
 
+  const handleReorder = useCallback(
+    (pastOrder) => {
+      const pastItems = Array.isArray(pastOrder?.items) ? pastOrder.items : [];
+      if (pastItems.length === 0) return;
+
+      pastItems.forEach((pastIt) => {
+        const qty = Math.max(1, Math.round(toSafeNumber(pastIt.qty ?? pastIt.quantity, 1)));
+        const pastItemNum = formatItemNumber(pastIt);
+        const liveItem = menuItems.find(
+          (m) => m.id === pastIt.itemId || formatItemNumber(m) === pastItemNum
+        );
+
+        const variantText = pastIt.variantLabel || pastIt.variant || '';
+        if (liveItem && liveItem.inStock !== false) {
+          let matchedVariant = null;
+          if (Array.isArray(liveItem.variants) && liveItem.variants.length > 0) {
+            matchedVariant =
+              liveItem.variants.find(
+                (v) =>
+                  (pastIt.variantId && v.id === pastIt.variantId) ||
+                  (variantText && v.label === variantText)
+              ) || liveItem.variants[0];
+          }
+          addToCart(liveItem, matchedVariant, qty);
+        } else {
+          const fallbackUnitPrice = roundCurrency(
+            toSafeNumber(pastIt.price ?? pastIt.unitPrice, 0)
+          );
+          const fallbackOrig = roundCurrency(
+            toSafeNumber(pastIt.originalPrice, fallbackUnitPrice)
+          );
+          const fallbackItem = {
+            id: pastIt.itemId || `reorder-${pastItemNum}`,
+            itemNumber: pastItemNum,
+            nameEn: pastIt.nameEn,
+            nameAr: pastIt.nameAr || '',
+            image: liveItem?.image || '',
+            price: fallbackUnitPrice,
+            originalPrice: fallbackOrig,
+          };
+          const fallbackVariant = variantText
+            ? {
+                id: pastIt.variantId || variantText,
+                label: variantText,
+                price: fallbackUnitPrice,
+                originalPrice: fallbackOrig,
+              }
+            : null;
+          addToCart(fallbackItem, fallbackVariant, qty);
+        }
+      });
+
+      showToastMsg(`Added items from #${pastOrder.orderId} to cart`);
+      setCartOpen(true);
+    },
+    [menuItems, addToCart, showToastMsg]
+  );
+
   const handleBannerOrderNow = (banner) => {
     if (banner.targetItemId) {
       const targetItem = visibleItems.find((i) => i.id === banner.targetItemId);
@@ -336,6 +407,23 @@ export function CustomerStorefront({ onNavigate }) {
                 <span>Admin</span>
               </button>
 
+              {orderHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleBottomTab('orders')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full border text-xs font-bold cursor-pointer ${
+                    activeTab === 'orders'
+                      ? 'bg-[#E4002B]/20 border-[#FF6B00] text-[#FF8A00]'
+                      : 'bg-[#16161A] border-[#2A2A32] hover:border-[#FF6B00]/60 text-white'
+                  }`}
+                >
+                  <Receipt className="w-3.5 h-3.5 text-[#FF8A00]" />
+                  <span className="hidden xs:inline sm:inline">Orders</span>
+                  <span className="text-[10px] font-extrabold text-[#FF8A00]">
+                    ({orderHistory.length})
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setCartOpen(true)}
@@ -795,6 +883,102 @@ export function CustomerStorefront({ onNavigate }) {
           </main>
         )}
 
+        {/* ORDERS / DIGITAL BILL HISTORY TAB */}
+        {activeTab === 'orders' && (
+          <main className="px-4 pt-4 space-y-4 max-w-[760px] mx-auto">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-extrabold text-white">
+                  My Order History
+                </h2>
+                <p className="text-xs text-[#B3B3BD]">
+                  Digital bills saved permanently on this device
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-[#16161A] border border-[#2A2A32] text-xs font-extrabold text-[#FF8A00]">
+                {orderHistory.length} {orderHistory.length === 1 ? 'Order' : 'Orders'}
+              </span>
+            </div>
+
+            {orderHistory.length === 0 ? (
+              <div className="app-card p-8 text-center space-y-3">
+                <div className="w-14 h-14 rounded-full bg-[#0B0B0D] border border-[#2A2A32] flex items-center justify-center mx-auto text-[#B3B3BD]">
+                  <Receipt className="w-7 h-7" />
+                </div>
+                <h3 className="text-base font-extrabold text-white">No saved orders yet</h3>
+                <p className="text-xs text-[#B3B3BD] max-w-[280px] mx-auto">
+                  Every order you place is automatically saved here with an itemized digital bill and 1-tap Reorder.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleBottomTab('home')}
+                  className="px-6 py-2.5 rounded-full text-white text-xs font-extrabold cursor-pointer"
+                  style={{
+                    background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
+                  }}
+                >
+                  Browse Menu
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {orderHistory.map((ord) => {
+                  const ordItems = Array.isArray(ord.items) ? ord.items : [];
+                  const totalQty = ordItems.reduce(
+                    (sum, it) => sum + Math.max(1, toSafeNumber(it.qty ?? it.quantity, 1)),
+                    0
+                  );
+                  return (
+                    <div key={ord.orderId} className="app-card p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-extrabold text-white">
+                              #{ord.orderId}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-[#FF8A00] text-[10px] font-extrabold uppercase">
+                              {ord.orderType || 'Delivery'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#B3B3BD] mt-0.5">
+                            {formatOrderTimestamp(ord.createdAt)} • {totalQty}{' '}
+                            {totalQty === 1 ? 'item' : 'items'}
+                          </p>
+                        </div>
+                        <span className="text-base font-extrabold text-[#FF8A00] shrink-0">
+                          {roundCurrency(toSafeNumber(ord.total, 0))} {currency}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-2 border-t border-[#2A2A32]">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBillOrder(ord)}
+                          className="flex-1 py-2.5 px-3 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Receipt className="w-3.5 h-3.5 text-[#FF8A00]" />
+                          <span>View Bill</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleReorder(ord)}
+                          className="flex-1 py-2.5 px-3 rounded-full text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                          style={{
+                            background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
+                          }}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Reorder</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </main>
+        )}
+
         {/* INFO / CONTACT TAB */}
         {activeTab === 'info' && (
           <main className="px-4 pt-4 space-y-4 max-w-[680px] mx-auto">
@@ -988,26 +1172,42 @@ export function CustomerStorefront({ onNavigate }) {
             <div className="flex flex-col items-center -mt-5">
               <button
                 type="button"
-                onClick={() => setCartOpen(true)}
-                aria-label="Open Cart & Orders"
+                onClick={() => {
+                  if (cartCount > 0) {
+                    setCartOpen(true);
+                  } else {
+                    handleBottomTab('orders');
+                  }
+                }}
+                aria-label={cartCount > 0 ? 'Open Cart' : 'Open Orders History'}
                 className="relative w-14 h-14 rounded-full text-white shadow-xl flex flex-col items-center justify-center active:scale-95 transition-transform border-4 border-[#0B0B0D] cursor-pointer"
                 style={{
                   background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
                 }}
               >
-                <ShoppingBag className="w-5 h-5" />
-                {cartCount > 0 && (
+                {cartCount > 0 ? (
+                  <ShoppingBag className="w-5 h-5" />
+                ) : (
+                  <Receipt className="w-5 h-5" />
+                )}
+                {cartCount > 0 ? (
                   <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-[#0B0B0D] border border-[#FF8A00] text-[#FF8A00] text-[10px] font-extrabold flex items-center justify-center">
                     {cartCount}
                   </span>
-                )}
+                ) : orderHistory.length > 0 ? (
+                  <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-[#0B0B0D] border border-[#FF8A00] text-[#FF8A00] text-[10px] font-extrabold flex items-center justify-center">
+                    {orderHistory.length}
+                  </span>
+                ) : null}
               </button>
-              <span className="text-[10px] font-extrabold mt-0.5 text-white">
-                {cartCount > 0 ? (
-                  <span className="text-[#FF8A00]">{cartTotal} {currency}</span>
-                ) : (
-                  'Orders'
-                )}
+              <span
+                className="text-[10px] font-extrabold mt-0.5"
+                style={{
+                  color:
+                    cartCount > 0 || activeTab === 'orders' ? '#FF8A00' : '#FFFFFF',
+                }}
+              >
+                {cartCount > 0 ? `${cartTotal} ${currency}` : 'Orders'}
               </span>
             </div>
 
@@ -1086,6 +1286,28 @@ export function CustomerStorefront({ onNavigate }) {
 
                 <div className="pt-3 border-t border-[#2A2A32] space-y-2">
                   <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#B3B3BD] px-2">
+                    Your Orders
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      handleBottomTab('orders');
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00]/60 text-xs font-extrabold text-white cursor-pointer"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Receipt className="w-4 h-4 text-[#FF8A00]" />
+                      <span>My Order History</span>
+                    </span>
+                    {orderHistory.length > 0 && (
+                      <span className="text-[11px] text-[#FF8A00]">{orderHistory.length}</span>
+                    )}
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-[#2A2A32] space-y-2">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#B3B3BD] px-2">
                     Team & Management
                   </p>
                   <button
@@ -1144,10 +1366,25 @@ export function CustomerStorefront({ onNavigate }) {
         <QuickOrderModal
           payload={quickOrderPayload}
           onClose={() => setQuickOrderPayload(null)}
+          onOpenOrders={() => handleBottomTab('orders')}
         />
 
         {/* Cart & WhatsApp Checkout Drawer */}
-        <CartDrawer isOpen={cartOpen} onClose={() => setCartOpen(false)} />
+        <CartDrawer
+          isOpen={cartOpen}
+          onClose={() => setCartOpen(false)}
+          onOpenOrders={() => handleBottomTab('orders')}
+        />
+
+        {/* Digital Receipt / Bill Modal for Past Orders */}
+        <CustomerBillModal
+          order={selectedBillOrder}
+          storeSettings={storeSettings}
+          currency={currency}
+          brandColor={brandColor}
+          onClose={() => setSelectedBillOrder(null)}
+          onReorder={handleReorder}
+        />
       </div>
     </div>
   );

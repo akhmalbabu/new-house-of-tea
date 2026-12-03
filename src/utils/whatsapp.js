@@ -66,7 +66,10 @@ export function buildWhatsAppOrderText({
       ? '🍽️ DINE-IN ORDER'
       : '🛍️ PICKUP ORDER';
   const computedSubtotal = items.reduce(
-    (s, it) => s + roundCurrency(it.unitPrice) * Math.max(1, roundCurrency(toSafeNumber(it.quantity, 1))),
+    (s, it) =>
+      s +
+      roundCurrency(it.unitPrice ?? it.price) *
+        Math.max(1, roundCurrency(toSafeNumber(it.quantity ?? it.qty, 1))),
     0
   );
   const cleanSubtotal =
@@ -92,9 +95,10 @@ export function buildWhatsAppOrderText({
 
   items.forEach((item, index) => {
     const itemNum = formatItemNumber(item);
-    const variantStr = item.variantLabel ? ` (${item.variantLabel})` : '';
-    const qty = Math.max(1, roundCurrency(toSafeNumber(item.quantity, 1)));
-    const lineTotal = roundCurrency(roundCurrency(item.unitPrice) * qty);
+    const variantText = item.variantLabel || item.variant || '';
+    const variantStr = variantText ? ` (${variantText})` : '';
+    const qty = Math.max(1, roundCurrency(toSafeNumber(item.quantity ?? item.qty, 1)));
+    const lineTotal = roundCurrency(roundCurrency(item.unitPrice ?? item.price) * qty);
     lines.push(
       `${index + 1}. [${itemNum}] ${item.nameEn}${variantStr} x${qty} = ${lineTotal} ${currency}`
     );
