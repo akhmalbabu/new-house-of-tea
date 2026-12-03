@@ -113,6 +113,15 @@ export function CustomerStorefront({ onNavigate }) {
   const searchInputRef = useRef(null);
   const bannerScrollRef = useRef(null);
   const menuSectionRef = useRef(null);
+  const toastTimerRef = useRef(null);
+  const scrollTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(toastTimerRef.current);
+      clearTimeout(scrollTimerRef.current);
+    };
+  }, []);
 
   // Debounced live search
   useEffect(() => {
@@ -187,7 +196,8 @@ export function CustomerStorefront({ onNavigate }) {
 
   const showToastMsg = useCallback((msg) => {
     setToast(msg);
-    setTimeout(() => {
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
     }, 1900);
   }, []);
@@ -262,10 +272,9 @@ export function CustomerStorefront({ onNavigate }) {
 
   const handleBottomTab = (tab) => {
     setActiveTab(tab);
-    if (tab === 'home') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (tab === 'menu') {
-      setTimeout(() => {
+    clearTimeout(scrollTimerRef.current);
+    if (tab === 'menu') {
+      scrollTimerRef.current = setTimeout(() => {
         menuSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 60);
     } else {
@@ -458,7 +467,7 @@ export function CustomerStorefront({ onNavigate }) {
                   onScroll={handleBannerScroll}
                   className="flex overflow-x-auto overscroll-x-contain snap-x snap-mandatory no-scrollbar rounded-[20px] shadow-xl border border-[#2A2A32]"
                 >
-                  {activeBanners.map((banner) => (
+                  {activeBanners.map((banner, bannerIdx) => (
                     <div
                       key={banner.id}
                       className={`min-w-full snap-center bg-gradient-to-br ${
@@ -497,7 +506,7 @@ export function CustomerStorefront({ onNavigate }) {
                         <MenuImage
                           src={banner.image}
                           alt={banner.titleEn}
-                          eager={false}
+                          eager={bannerIdx === 0}
                           wrapperClassName="w-full h-full"
                         />
                       </div>

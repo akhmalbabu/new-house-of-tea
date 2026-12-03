@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Search,
   Plus,
@@ -28,7 +28,6 @@ import {
   buildWhatsAppUrl,
   formatItemNumber,
   formatOrderTimestamp,
-  generateOrderId,
   sortItemsByNumber,
 } from '../utils/whatsapp';
 import { getItemPricing, roundCurrency, toSafeNumber } from '../utils/pricing';
@@ -51,32 +50,31 @@ export function StaffPortal({ onNavigate }) {
   const brandColor = storeSettings.brandColor || '#E4002B';
   const currency = storeSettings.currency || 'DHS';
 
-  // Login state
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [isSigningIn, setIsSigningIn] = useState(false);
 
-  // POS view state
-  const [view, setView] = useState('pos'); // 'pos' | 'orders'
-  const [orderFilter, setOrderFilter] = useState('all'); // 'all' | 'customer' | 'mine'
+  const [view, setView] = useState('pos');
+  const [orderFilter, setOrderFilter] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [ticket, setTicket] = useState([]);
   const [variantItem, setVariantItem] = useState(null);
 
-  // Order metadata
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [orderType, setOrderType] = useState('Counter Pickup');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [notes, setNotes] = useState('');
 
-  // Receipt modal & submission state
   const [receiptOrder, setReceiptOrder] = useState(null);
   const [posToast, setPosToast] = useState('');
   const [posError, setPosError] = useState('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const toastTimerRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -84,12 +82,12 @@ export function StaffPortal({ onNavigate }) {
     setLoginError('');
     setIsSigningIn(true);
     try {
-      const res = await loginStaff(email, password);
+      const res = await loginStaff(identifier, password);
       if (!res.ok) {
         setLoginError(res.error || 'Failed to sign in.');
       } else {
         setLoginError('');
-        setEmail('');
+        setIdentifier('');
         setPassword('');
       }
     } catch (error) {
@@ -205,7 +203,8 @@ export function StaffPortal({ onNavigate }) {
 
   const showNotice = (msg) => {
     setPosToast(msg);
-    setTimeout(() => setPosToast(''), 2400);
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setPosToast(''), 2400);
   };
 
   const createPosOrder = async (mode = 'save') => {
@@ -341,8 +340,8 @@ export function StaffPortal({ onNavigate }) {
                   required
                   autoCapitalize="none"
                   autoCorrect="off"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
                   placeholder="e.g. ali or ali@hft.com"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
                 />
@@ -872,7 +871,11 @@ export function StaffPortal({ onNavigate }) {
                             : 'Customer Order'}
                         </span>
                       </div>
-                      <p className="text-[11px] text-[#B3B3BD] mt-0.5">{ord.timestamp}</p>
+                      <p className="text-[11px] text-[#B3B3BD] mt-0.5">
+                        {ord.timestamp?.includes('T')
+                          ? formatOrderTimestamp(ord.timestamp)
+                          : ord.timestamp}
+                      </p>
                     </div>
                     <select
                       value={ord.status}

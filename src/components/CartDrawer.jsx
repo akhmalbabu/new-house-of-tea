@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   X,
   Minus,
@@ -39,6 +39,9 @@ export function CartDrawer({ isOpen, onClose }) {
   const [placedOrder, setPlacedOrder] = useState(null);
   const [copied, setCopied] = useState(false);
   const [syncWarning, setSyncWarning] = useState('');
+  const copyTimerRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(copyTimerRef.current), []);
 
   if (!isOpen) return null;
 
@@ -109,7 +112,8 @@ export function CartDrawer({ isOpen, onClose }) {
     try {
       await navigator.clipboard.writeText(placedOrder.message);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       // ignore clipboard errors
     }

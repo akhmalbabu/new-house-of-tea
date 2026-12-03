@@ -15,10 +15,6 @@
 
 :root {
   --brand-color: #E4002B;
-  --flame-color: #FF6B00;
-  --bg-matte: #0B0B0D;
-  --bg-card: #16161A;
-  --border-dark: #2A2A32;
 }
 
 *,
@@ -72,10 +68,6 @@ body {
 
 .app-card-hover:active {
   transform: scale(0.985);
-}
-
-.brand-gradient {
-  background: linear-gradient(135deg, var(--brand-color, #E4002B) 0%, #FF6B00 100%);
 }
 
 /* Hide scrollbars cleanly for native horizontal carousels */

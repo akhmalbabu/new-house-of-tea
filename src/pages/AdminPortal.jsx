@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   LogOut,
@@ -23,7 +23,7 @@ import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { MenuImage } from '../components/MenuImage';
-import { formatItemNumber, sortItemsByNumber } from '../utils/whatsapp';
+import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
 
 const BADGE_OPTIONS = ['', 'BESTSELLER', 'POPULAR', 'FAMILY PACK', 'SPECIAL'];
@@ -122,6 +122,9 @@ export function AdminPortal({ onNavigate }) {
 
   const [orderStaffFilter, setOrderStaffFilter] = useState('all');
   const [settingsDraft, setSettingsDraft] = useState(storeSettings);
+  const toastTimerRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
   useEffect(() => {
     if (activeTab !== 'settings') {
@@ -131,7 +134,8 @@ export function AdminPortal({ onNavigate }) {
 
   const notify = (msg) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 2400);
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(''), 2400);
   };
 
   const handleAdminLogin = async (e) => {
@@ -1015,7 +1019,11 @@ export function AdminPortal({ onNavigate }) {
                             ? `Staff: ${ord.staffName}`
                             : 'Customer WhatsApp'}
                         </span>
-                        <p className="text-[11px] text-[#B3B3BD] mt-0.5">{ord.timestamp}</p>
+                        <p className="text-[11px] text-[#B3B3BD] mt-0.5">
+                          {ord.timestamp?.includes('T')
+                            ? formatOrderTimestamp(ord.timestamp)
+                            : ord.timestamp}
+                        </p>
                       </div>
 
                       <select
@@ -1408,6 +1416,7 @@ export function AdminPortal({ onNavigate }) {
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       placeholder="e.g. 30"
                       value={editingItem.originalPrice ?? ''}
                       onChange={(e) =>
@@ -1422,7 +1431,8 @@ export function AdminPortal({ onNavigate }) {
                     </label>
                     <input
                       type="number"
-                      min="1"
+                      min="0"
+                      step="any"
                       required
                       value={editingItem.price}
                       onChange={(e) =>
@@ -1523,6 +1533,8 @@ export function AdminPortal({ onNavigate }) {
                         />
                         <input
                           type="number"
+                          min="0"
+                          step="any"
                           placeholder="Orig."
                           title="Original Price (Optional)"
                           value={v.originalPrice ?? ''}
@@ -1538,6 +1550,8 @@ export function AdminPortal({ onNavigate }) {
                         />
                         <input
                           type="number"
+                          min="0"
+                          step="any"
                           placeholder="Deal"
                           title="Deal Price"
                           value={v.price}
