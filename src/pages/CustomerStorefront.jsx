@@ -892,17 +892,26 @@ export function CustomerStorefront({ onNavigate }) {
         {/* Official Cafeteria Footer */}
         <footer className="px-4 pt-6 pb-4 mt-4 border-t border-[#2A2A32]/70">
           <div className="app-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1.5 min-w-0">
-              <p className="text-sm font-extrabold text-white">{storeSettings.nameEn}</p>
-              <p dir="rtl" className="font-arabic text-xs font-bold text-[#FF8A00] text-right sm:text-left">
-                {storeSettings.nameAr}
-              </p>
-              <p className="text-xs text-[#B3B3BD]">{storeSettings.address}</p>
-              {storeSettings.addressAr && (
-                <p dir="rtl" className="font-arabic text-[11px] text-[#B3B3BD] text-right sm:text-left">
-                  {storeSettings.addressAr}
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="shrink-0 w-11 h-11 rounded-full bg-white/95 p-1 flex items-center justify-center shadow-md border border-white/20 overflow-hidden mt-0.5">
+                <img
+                  src="/logo.webp"
+                  alt="HFC - New House of Tea Cafeteria"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="space-y-1.5 min-w-0">
+                <p className="text-sm font-extrabold text-white">{storeSettings.nameEn}</p>
+                <p dir="rtl" className="font-arabic text-xs font-bold text-[#FF8A00] text-right sm:text-left">
+                  {storeSettings.nameAr}
                 </p>
-              )}
+                <p className="text-xs text-[#B3B3BD]">{storeSettings.address}</p>
+                {storeSettings.addressAr && (
+                  <p dir="rtl" className="font-arabic text-[11px] text-[#B3B3BD] text-right sm:text-left">
+                    {storeSettings.addressAr}
+                  </p>
+                )}
+              </div>
             </div>
             <div className="space-y-1 text-xs shrink-0">
               <p className="font-bold text-white">

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nhot-v3';
+const CACHE_NAME = 'nhot-v4';
 const STATIC_CACHE = `${CACHE_NAME}-static`;
 const HTML_CACHE = `${CACHE_NAME}-html`;
 const ACTIVE_CACHES = new Set([STATIC_CACHE, HTML_CACHE]);
