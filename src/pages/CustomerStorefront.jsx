@@ -277,8 +277,8 @@ export function CustomerStorefront({ onNavigate }) {
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col items-center">
       {/* Responsive App Shell (Full Mobile Width -> Clean Centered 1160px Desktop Grid) */}
       <div className="w-full max-w-[1160px] min-h-screen bg-[#0B0B0D] relative pb-[calc(7rem+env(safe-area-inset-bottom))] overflow-x-clip">
-        {/* Sticky Dark Header (solid surface for zero GPU blur jank) */}
-        <header className="sticky top-0 z-30 bg-[#0B0B0D]/95 px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3 border-b border-[#2A2A32]">
+        {/* Natural-Scrolling Solid Dark Header (100% crisp, zero blur or sticky lock) */}
+        <header className="relative bg-[#0B0B0D] px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3 border-b border-[#2A2A32]">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
