@@ -1,7 +1,8 @@
 {
-  "name": "new-house-of-tea",
+  "name": "new-house-of-tea-cafeteria",
   "private": true,
   "version": "1.0.0",
+  "description": "Bilingual mobile-first cafeteria storefront with real-time Firebase ordering.",
   "type": "module",
   "scripts": {
     "dev": "vite",
