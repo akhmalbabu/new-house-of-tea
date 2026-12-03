@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
+import { auth } from '../firebase';
 import { BrandLogo } from '../components/BrandLogo';
 import { VariantBottomSheet } from '../components/VariantBottomSheet';
 import { MenuImage } from '../components/MenuImage';
@@ -71,22 +72,30 @@ export function StaffPortal({ onNavigate }) {
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [notes, setNotes] = useState('');
 
-  // Receipt modal
+  // Receipt modal & submission state
   const [receiptOrder, setReceiptOrder] = useState(null);
   const [posToast, setPosToast] = useState('');
+  const [posError, setPosError] = useState('');
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
   const handleLogin = async (e) => {
     e.preventDefault();
     if (isSigningIn) return;
+    setLoginError('');
     setIsSigningIn(true);
-    const res = await loginStaff(email, password);
-    setIsSigningIn(false);
-    if (!res.ok) {
-      setLoginError(res.error);
-    } else {
-      setLoginError('');
-      setEmail('');
-      setPassword('');
+    try {
+      const res = await loginStaff(email, password);
+      if (!res.ok) {
+        setLoginError(res.error || 'Failed to sign in.');
+      } else {
+        setLoginError('');
+        setEmail('');
+        setPassword('');
+      }
+    } catch (error) {
+      setLoginError(error?.message || 'Unexpected sign-in error.');
+    } finally {
+      setIsSigningIn(false);
     }
   };
 
@@ -138,15 +147,18 @@ export function StaffPortal({ onNavigate }) {
   }, [orders, currentStaff, orderFilter]);
 
   const addTicketItem = (item, variant = null, qty = 1) => {
-    if (!item.inStock) return;
-    const variantId = variant ? variant.id : 'default';
-    const variantLabel = variant ? variant.label : '';
+    if (item.inStock === false) return;
+    const variantId = variant ? String(variant.id || variant.label || 'variant') : 'default';
+    const variantLabel = variant ? String(variant.label || '') : '';
     const unitPrice = roundCurrency(
-      variant ? toSafeNumber(variant.price, 0) : toSafeNumber(item.price, 0)
+      variant
+        ? toSafeNumber(variant.price, toSafeNumber(item.price, 0))
+        : toSafeNumber(item.price, 0)
     );
     const qtyToAdd = Math.max(1, Math.round(toSafeNumber(qty, 1)));
     const cartKey = `${item.id}::${variantId}`;
 
+    setPosError('');
     setTicket((prev) => {
       const existing = prev.find((c) => c.cartKey === cartKey);
       if (existing) {
@@ -173,8 +185,8 @@ export function StaffPortal({ onNavigate }) {
   };
 
   const handleTapItem = (item) => {
-    if (!item.inStock) return;
-    if (item.variants && item.variants.length > 0) {
+    if (item.inStock === false) return;
+    if (Array.isArray(item.variants) && item.variants.length > 0) {
       setVariantItem(item);
     } else {
       addTicketItem(item, null, 1);
@@ -197,58 +209,76 @@ export function StaffPortal({ onNavigate }) {
   };
 
   const createPosOrder = async (mode = 'save') => {
-    if (ticket.length === 0 || !currentStaff) return;
+    if (ticket.length === 0 || !currentStaff || isSubmittingOrder) return;
+    setPosError('');
+    setIsSubmittingOrder(true);
 
-    const orderId = generateOrderId();
-    const timestamp = formatOrderTimestamp();
+    try {
+      const activeUid = auth?.currentUser?.uid || currentStaff.id;
+      const orderId = `POS-${Date.now().toString().slice(-6)}`;
+      const isoNow = new Date().toISOString();
+      const subtotalValue = Number(roundCurrency(ticketTotal));
+      const totalValue = Number(roundCurrency(ticketTotal));
 
-    const newOrder = {
-      orderId,
-      createdAt: new Date().toISOString(),
-      timestamp,
-      source: 'staff',
-      staffId: currentStaff.id,
-      staffUsername: currentStaff.username,
-      staffName: currentStaff.name,
-      customerName: customerName.trim() || 'Counter Guest',
-      customerPhone: customerPhone.trim(),
-      orderType,
-      paymentMethod,
-      notes: notes.trim(),
-      items: ticket.map((t) => ({ ...t })),
-      subtotal: ticketTotal,
-      deliveryFee: 0,
-      total: ticketTotal,
-      status: 'Preparing',
-    };
+      const payload = {
+        orderId,
+        source: 'staff',
+        createdAt: isoNow,
+        timestamp: isoNow,
+        customerName: customerName?.trim() || 'Walk-in Customer',
+        customerPhone: customerPhone?.trim() || '',
+        orderType: orderType || 'Counter / POS',
+        notes: notes?.trim() || '',
+        paymentMethod: paymentMethod || 'Cash',
+        items: ticket.map((t) => ({ ...t })),
+        subtotal: subtotalValue,
+        deliveryFee: 0,
+        total: totalValue,
+        status: 'Pending',
+        staffId: activeUid,
+        staffUsername: currentStaff.username || '',
+        staffName: currentStaff.name || '',
+      };
 
-    const saveRes = await addOrder(newOrder);
-    if (saveRes && !saveRes.ok) {
-      showNotice(saveRes.error || 'Failed to sync order to Firestore');
-    }
+      const saveRes = await addOrder(payload);
+      if (!saveRes?.ok) {
+        const errMsg = saveRes?.error || 'Failed to sync order to Firestore.';
+        setPosError(errMsg);
+        showNotice(errMsg);
+        return;
+      }
 
-    setTicket([]);
-    setCustomerName('');
-    setCustomerPhone('');
-    setNotes('');
+      const savedOrder = saveRes.order || payload;
+      setTicket([]);
+      setCustomerName('');
+      setCustomerPhone('');
+      setNotes('');
 
-    if (mode === 'whatsapp') {
-      const msg = buildWhatsAppOrderText({
-        ...newOrder,
-        storeName: storeSettings.nameEn,
-        storeNameAr: storeSettings.nameAr,
-        storePhone: storeSettings.displayPhone,
-        storeLandline: storeSettings.landline,
-        storeAddress: storeSettings.address,
-        storeInstagram: storeSettings.instagram,
-        currency,
-      });
-      window.open(buildWhatsAppUrl(storeSettings.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
-      showNotice(`Order #${orderId} saved & opened in WhatsApp`);
-    } else if (mode === 'print') {
-      setReceiptOrder(newOrder);
-    } else if (!saveRes || saveRes.ok) {
-      showNotice(`Order #${orderId} saved (${newOrder.total} ${currency})`);
+      if (mode === 'whatsapp') {
+        const msg = buildWhatsAppOrderText({
+          ...savedOrder,
+          timestamp: formatOrderTimestamp(),
+          storeName: storeSettings.nameEn,
+          storeNameAr: storeSettings.nameAr,
+          storePhone: storeSettings.displayPhone,
+          storeLandline: storeSettings.landline,
+          storeAddress: storeSettings.address,
+          storeInstagram: storeSettings.instagram,
+          currency,
+        });
+        window.open(buildWhatsAppUrl(storeSettings.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
+        showNotice(`Order #${orderId} saved & opened in WhatsApp`);
+      } else if (mode === 'print') {
+        setReceiptOrder({ ...savedOrder, timestamp: formatOrderTimestamp() });
+      } else {
+        showNotice(`Order #${orderId} saved (${totalValue} ${currency})`);
+      }
+    } catch (error) {
+      const errMsg = error?.message || 'Unexpected error submitting POS order.';
+      setPosError(errMsg);
+      showNotice(errMsg);
+    } finally {
+      setIsSubmittingOrder(false);
     }
   };
 
@@ -304,14 +334,16 @@ export function StaffPortal({ onNavigate }) {
             <form onSubmit={handleLogin} className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-[#B3B3BD] mb-1">
-                  Staff Email
+                  Staff Username or Email
                 </label>
                 <input
-                  type="email"
+                  type="text"
                   required
+                  autoCapitalize="none"
+                  autoCorrect="off"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@example.com"
+                  placeholder="e.g. ali or ali@hft.com"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
@@ -514,10 +546,10 @@ export function StaffPortal({ onNavigate }) {
                   <button
                     key={item.id}
                     type="button"
-                    disabled={!item.inStock}
+                    disabled={item.inStock === false}
                     onClick={() => handleTapItem(item)}
                     className={`app-card p-2.5 text-left flex flex-col justify-between gap-2 transition-all active:scale-97 cursor-pointer ${
-                      !item.inStock
+                      item.inStock === false
                         ? 'opacity-45 cursor-not-allowed'
                         : 'hover:border-[#FF6B00]/60'
                     }`}
@@ -554,7 +586,7 @@ export function StaffPortal({ onNavigate }) {
                       <span
                         className="w-6 h-6 rounded-full text-white flex items-center justify-center text-xs shrink-0"
                         style={
-                          item.inStock
+                          item.inStock !== false
                             ? { background: `linear-gradient(135deg, ${brandColor}, #FF6B00)` }
                             : { backgroundColor: '#2A2A32' }
                         }
@@ -720,6 +752,12 @@ export function StaffPortal({ onNavigate }) {
 
               {/* Total & Actions */}
               <div className="pt-2 border-t border-[#2A2A32] space-y-2.5">
+                {posError && (
+                  <p className="text-[11px] font-bold text-[#FF8A00] bg-[#E4002B]/20 border border-[#E4002B]/40 px-3 py-2 rounded-xl">
+                    {posError}
+                  </p>
+                )}
+
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[#B3B3BD]">Total Amount</span>
                   <span className="text-xl font-extrabold text-[#FF8A00]">
@@ -729,7 +767,7 @@ export function StaffPortal({ onNavigate }) {
 
                 <button
                   type="button"
-                  disabled={ticket.length === 0}
+                  disabled={ticket.length === 0 || isSubmittingOrder}
                   onClick={() => createPosOrder('save')}
                   className="w-full py-3 rounded-full text-white font-extrabold text-xs flex items-center justify-center gap-2 shadow-lg disabled:opacity-40 cursor-pointer"
                   style={{
@@ -737,13 +775,13 @@ export function StaffPortal({ onNavigate }) {
                   }}
                 >
                   <Save className="w-4 h-4" />
-                  <span>Save Order to Log</span>
+                  <span>{isSubmittingOrder ? 'Saving Order...' : 'Save Order to Log'}</span>
                 </button>
 
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={ticket.length === 0}
+                    disabled={ticket.length === 0 || isSubmittingOrder}
                     onClick={() => createPosOrder('whatsapp')}
                     className="py-2.5 px-3 rounded-full bg-[#0B0B0D] border border-[#FF6B00]/60 hover:bg-[#FF6B00]/20 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
                   >
@@ -752,7 +790,7 @@ export function StaffPortal({ onNavigate }) {
                   </button>
                   <button
                     type="button"
-                    disabled={ticket.length === 0}
+                    disabled={ticket.length === 0 || isSubmittingOrder}
                     onClick={() => createPosOrder('print')}
                     className="py-2.5 px-3 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-white/40 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
                   >

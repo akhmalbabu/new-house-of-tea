@@ -117,6 +117,8 @@ export function AdminPortal({ onNavigate }) {
 
   const [editingStaff, setEditingStaff] = useState(null);
   const [isNewStaff, setIsNewStaff] = useState(false);
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
+  const [staffFormError, setStaffFormError] = useState('');
 
   const [orderStaffFilter, setOrderStaffFilter] = useState('all');
   const [settingsDraft, setSettingsDraft] = useState(storeSettings);
@@ -281,26 +283,40 @@ export function AdminPortal({ onNavigate }) {
 
   const saveStaffForm = async (e) => {
     e.preventDefault();
-    if (!editingStaff) return;
-    if (isNewStaff) {
-      const result = await createStaff(editingStaff);
-      if (!result.ok) {
-        notify(result.error);
-        return;
+    if (!editingStaff || isSavingStaff) return;
+    setStaffFormError('');
+    setIsSavingStaff(true);
+    try {
+      if (isNewStaff) {
+        const result = await createStaff(editingStaff);
+        if (!result.ok) {
+          const msg = result.error || 'Failed to create staff account.';
+          setStaffFormError(msg);
+          notify(msg);
+          return;
+        }
+        notify(`Staff login created for ${result.staff.email}`);
+      } else {
+        const result = await updateStaff(editingStaff.id, {
+          name: editingStaff.name,
+          role: editingStaff.role,
+        });
+        if (!result.ok) {
+          const msg = result.error || 'Failed to update staff account.';
+          setStaffFormError(msg);
+          notify(msg);
+          return;
+        }
+        notify(`Updated staff ${editingStaff.email}`);
       }
-      notify(`Staff login created for ${result.staff.email}`);
-    } else {
-      const result = await updateStaff(editingStaff.id, {
-        name: editingStaff.name,
-        role: editingStaff.role,
-      });
-      if (!result.ok) {
-        notify(result.error);
-        return;
-      }
-      notify(`Updated staff ${editingStaff.email}`);
+      setEditingStaff(null);
+    } catch (error) {
+      const msg = error?.message || 'Unexpected error saving staff account.';
+      setStaffFormError(msg);
+      notify(msg);
+    } finally {
+      setIsSavingStaff(false);
     }
-    setEditingStaff(null);
   };
 
   const handleSaveSettings = (e) => {
@@ -850,6 +866,7 @@ export function AdminPortal({ onNavigate }) {
               <button
                 type="button"
                 onClick={() => {
+                  setStaffFormError('');
                   setEditingStaff({
                     name: '',
                     email: '',
@@ -922,6 +939,7 @@ export function AdminPortal({ onNavigate }) {
                         <button
                           type="button"
                           onClick={() => {
+                            setStaffFormError('');
                             setEditingStaff({ ...st });
                             setIsNewStaff(false);
                           }}
@@ -1747,9 +1765,11 @@ export function AdminPortal({ onNavigate }) {
               className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white"
             />
             <input
-              type="email"
+              type="text"
               required
-              placeholder="Staff email address"
+              autoCapitalize="none"
+              autoCorrect="off"
+              placeholder="Staff username or email (e.g. ali or ali@hft.com)"
               value={editingStaff.email}
               readOnly={!isNewStaff}
               onChange={(e) => setEditingStaff((s) => ({ ...s, email: e.target.value }))}
@@ -1774,22 +1794,29 @@ export function AdminPortal({ onNavigate }) {
               onChange={(e) => setEditingStaff((s) => ({ ...s, role: e.target.value }))}
               className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white"
             />
+            {staffFormError && (
+              <p className="text-[11px] font-bold text-[#FF8A00] bg-[#E4002B]/20 border border-[#E4002B]/40 px-3 py-2 rounded-xl">
+                {staffFormError}
+              </p>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
+                disabled={isSavingStaff}
                 onClick={() => setEditingStaff(null)}
-                className="px-4 py-2 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white font-bold cursor-pointer"
+                className="px-4 py-2 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white font-bold cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-full text-white font-extrabold cursor-pointer"
+                disabled={isSavingStaff}
+                className="px-5 py-2 rounded-full text-white font-extrabold cursor-pointer disabled:opacity-50"
                 style={{
                   background: `linear-gradient(135deg, ${brandColor}, #FF6B00)`,
                 }}
               >
-                Save Staff
+                {isSavingStaff ? 'Saving...' : 'Save Staff'}
               </button>
             </div>
           </form>
