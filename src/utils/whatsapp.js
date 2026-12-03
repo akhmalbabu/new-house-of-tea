@@ -126,3 +126,13 @@ export function buildWhatsAppUrl(whatsappNumber, message) {
   const digits = String(whatsappNumber || '971563193914').replace(/\D/g, '');
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
+
+export function launchWhatsAppSync(waUrl) {
+  const link = document.createElement('a');
+  link.href = waUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}

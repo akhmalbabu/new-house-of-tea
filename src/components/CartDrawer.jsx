@@ -18,6 +18,7 @@ import {
   buildWhatsAppUrl,
   formatItemNumber,
   formatOrderTimestamp,
+  launchWhatsAppSync,
 } from '../utils/whatsapp';
 import { saveCustomerOrderToHistory } from '../utils/customerOrderHistory';
 import { OrderCheckoutForm, useCheckoutState } from './OrderCheckoutForm';
@@ -37,8 +38,7 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
   } = useStore();
 
   const checkout = useCheckoutState('Delivery');
-  const [placedOrder, setPlacedOrder] = useState(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmedOrder, setConfirmedOrder] = useState(null);
   const [copied, setCopied] = useState(false);
   const [syncWarning, setSyncWarning] = useState('');
   const copyTimerRef = useRef(null);
@@ -60,10 +60,9 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
   const activeDeliveryFee = checkout.isDelivery ? configuredDeliveryFee : 0;
   const grandTotal = roundCurrency(cartTotal + activeDeliveryFee);
 
-  const handleOrderOnWhatsApp = async (details) => {
-    if (cart.length === 0 || isSubmitting) return;
+  const handleOrderOnWhatsApp = (details) => {
+    if (cart.length === 0) return;
 
-    setIsSubmitting(true);
     const orderId = `ORD-${Date.now().toString().slice(-6)}`;
     const isoNow = new Date().toISOString();
     const cleanOrderType = details.orderType === 'Pickup' ? 'Takeaway' : details.orderType;
@@ -111,7 +110,7 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
       status: 'Pending',
     };
 
-    const message = buildWhatsAppOrderText({
+    const whatsappText = buildWhatsAppOrderText({
       orderId,
       storeName: storeSettings.nameEn,
       storeNameAr: storeSettings.nameAr,
@@ -132,41 +131,45 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
       currency,
     });
 
-    const whatsappUrl = buildWhatsAppUrl(storeSettings.whatsappNumber, message);
+    const waUrl = buildWhatsAppUrl(storeSettings.whatsappNumber, whatsappText);
+
+    // 1. Persist customer details & bill history synchronously on device.
     checkout.saveDetails();
     saveCustomerOrderToHistory(customerOrderPayload);
 
-    let syncError = '';
-    try {
-      const saveResult = await addOrder(customerOrderPayload);
-      if (saveResult && !saveResult.ok) {
-        syncError = saveResult.error || 'Could not sync order to cloud.';
-      }
-    } catch (error) {
-      syncError = error?.message || 'Could not sync order to cloud.';
-    }
-
-    if (!isMountedRef.current) return;
-
-    setSyncWarning(syncError);
-    setPlacedOrder({
+    // 2. Switch UI to Order Complete & clear active cart immediately.
+    setSyncWarning('');
+    setConfirmedOrder({
       orderId,
       bill: customerOrderPayload,
-      message,
-      whatsappUrl,
+      message: whatsappText,
+      waUrl,
       total: customerOrderPayload.total,
     });
-    setIsSubmitting(false);
     clearCart();
     checkout.resetForm();
 
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+    // 3. Fire non-blocking Firestore save in background (1-retry inside addOrder).
+    addOrder(customerOrderPayload)
+      .then((saveResult) => {
+        if (isMountedRef.current && saveResult && !saveResult.ok) {
+          setSyncWarning(saveResult.error || 'Could not sync order to cloud.');
+        }
+      })
+      .catch((error) => {
+        if (isMountedRef.current) {
+          setSyncWarning(error?.message || 'Could not sync order to cloud.');
+        }
+      });
+
+    // 4. Launch WhatsApp synchronously in the exact same click tick (0ms).
+    launchWhatsAppSync(waUrl);
   };
 
   const handleCopy = async () => {
-    if (!placedOrder?.message) return;
+    if (!confirmedOrder?.message) return;
     try {
-      await navigator.clipboard.writeText(placedOrder.message);
+      await navigator.clipboard.writeText(confirmedOrder.message);
       setCopied(true);
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
@@ -176,7 +179,7 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
   };
 
   const handleClose = () => {
-    setPlacedOrder(null);
+    setConfirmedOrder(null);
     onClose();
   };
 
@@ -201,13 +204,13 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
             </div>
             <div>
               <h2 className="text-base font-extrabold text-white">
-                {placedOrder ? 'Order Confirmed!' : 'Your Order Cart'}
+                {confirmedOrder ? 'Order Complete' : 'Your Order Cart'}
               </h2>
               <p className="text-xs text-[#B3B3BD]">
-                {placedOrder
-                  ? `Bill #${placedOrder.orderId}`
+                {confirmedOrder
+                  ? `Bill #${confirmedOrder.orderId}`
                   : `${cartCount} ${cartCount === 1 ? 'item' : 'items'} • `}
-                {!placedOrder && (
+                {!confirmedOrder && (
                   <span className="font-extrabold text-[#FF8A00]">
                     {cartTotal} {currency}
                   </span>
@@ -226,21 +229,21 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 pb-[max(env(safe-area-inset-bottom),16px)] space-y-4">
-          {placedOrder ? (
+          {confirmedOrder ? (
             <div className="space-y-4">
               <div className="app-card p-5 text-center space-y-2">
                 <div className="w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
                   <CheckCircle2 className="w-8 h-8" />
                 </div>
                 <h3 className="text-lg font-extrabold text-white">
-                  Order Sent &amp; Bill Saved!
+                  Order Complete!
                 </h3>
                 <p className="text-xs text-[#B3B3BD]">
-                  Order <span className="font-bold text-[#FF8A00]">#{placedOrder.orderId}</span> ({placedOrder.total} {currency}) is saved to your device Orders tab and sent to the kitchen.
+                  Order <span className="font-bold text-[#FF8A00]">#{confirmedOrder.orderId}</span> ({confirmedOrder.total} {currency}) is saved to your device Orders tab and sent to the kitchen.
                 </p>
                 {syncWarning && (
                   <p className="text-[11px] font-bold text-[#FF8A00] bg-[#E4002B]/15 border border-[#E4002B]/30 px-3 py-1.5 rounded-xl">
-                    Cloud notice: {syncWarning} Tap Send / View on WhatsApp below to send directly.
+                    Cloud notice: {syncWarning} Tap Open WhatsApp Message below to send directly.
                   </p>
                 )}
               </div>
@@ -253,11 +256,11 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
                     Digital Bill
                   </span>
                   <span className="text-[11px] text-[#B3B3BD]">
-                    {formatOrderTimestamp(placedOrder.bill.createdAt)}
+                    {formatOrderTimestamp(confirmedOrder.bill.createdAt)}
                   </span>
                 </div>
                 <div className="space-y-1.5">
-                  {placedOrder.bill.items.map((it, idx) => {
+                  {confirmedOrder.bill.items.map((it, idx) => {
                     const qty = it.qty ?? it.quantity ?? 1;
                     const price = roundCurrency(toSafeNumber(it.price ?? it.unitPrice, 0));
                     return (
@@ -277,17 +280,17 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
                 <div className="border-t border-[#2A2A32] pt-2 space-y-1">
                   <div className="flex justify-between text-[#B3B3BD]">
                     <span>Subtotal</span>
-                    <span>{placedOrder.bill.subtotal} {currency}</span>
+                    <span>{confirmedOrder.bill.subtotal} {currency}</span>
                   </div>
-                  {placedOrder.bill.deliveryFee > 0 && (
+                  {confirmedOrder.bill.deliveryFee > 0 && (
                     <div className="flex justify-between text-[#B3B3BD]">
                       <span>Delivery Fee</span>
-                      <span>{placedOrder.bill.deliveryFee} {currency}</span>
+                      <span>{confirmedOrder.bill.deliveryFee} {currency}</span>
                     </div>
                   )}
                   <div className="flex justify-between text-sm font-extrabold text-white pt-1">
                     <span>Total</span>
-                    <span className="text-[#FF8A00]">{placedOrder.bill.total} {currency}</span>
+                    <span className="text-[#FF8A00]">{confirmedOrder.bill.total} {currency}</span>
                   </div>
                 </div>
               </div>
@@ -307,19 +310,19 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
                   </button>
                 </div>
                 <pre className="text-xs bg-[#0B0B0D] p-3.5 rounded-xl whitespace-pre-wrap font-sans text-white leading-relaxed border border-[#2A2A32]">
-                  {placedOrder.message}
+                  {confirmedOrder.message}
                 </pre>
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <a
-                  href={placedOrder.whatsappUrl}
+                  href={confirmedOrder.waUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex-1 py-3.5 px-5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-colors"
                 >
                   <MessageCircle className="w-5 h-5" />
-                  <span>Send / View on WhatsApp</span>
+                  <span>Open WhatsApp Message</span>
                   <ExternalLink className="w-4 h-4" />
                 </a>
                 <button
@@ -463,7 +466,7 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
           )}
         </div>
 
-        {!placedOrder && cart.length > 0 && (
+        {!confirmedOrder && cart.length > 0 && (
           <div className="bg-[#16161A] px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-[#2A2A32] space-y-2 shrink-0">
             {!checkout.isValid && (
               <p className="text-[11px] text-[#B3B3BD] text-center">
@@ -473,18 +476,14 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
             <button
               type="submit"
               form="whatsapp-checkout-form"
-              disabled={!checkout.isValid || isSubmitting}
+              disabled={!checkout.isValid}
               className="w-full py-3.5 px-5 rounded-full text-white font-extrabold text-sm shadow-lg active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               style={{
                 background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
               }}
             >
               <MessageCircle className="w-5 h-5" />
-              <span>
-                {isSubmitting
-                  ? 'Saving & Opening WhatsApp...'
-                  : `Place Order / Send on WhatsApp • ${grandTotal} ${currency}`}
-              </span>
+              <span>Place Order / Send on WhatsApp • {grandTotal} {currency}</span>
             </button>
           </div>
         )}

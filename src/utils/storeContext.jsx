@@ -763,22 +763,15 @@ export function StoreProvider({ children }) {
       const safeOrder = cloudSafeOrder(order);
       if (safeOrder.source === 'customer' && safeOrder.orderId) {
         const orderRef = doc(db, 'orders', safeOrder.orderId);
-        const writePromise = setDoc(orderRef, safeOrder);
-        // Prevent unhandled rejection if the 2.5s timeout resolves before Firestore finishes.
-        writePromise.catch(() => {});
-
-        const outcome = await Promise.race([
-          writePromise.then(() => ({ status: 'saved' })),
-          new Promise((resolve) =>
-            setTimeout(() => resolve({ status: 'timeout' }), 2500)
-          ),
-        ]);
+        try {
+          await setDoc(orderRef, safeOrder);
+        } catch {
+          // Automatic 1-retry fallback if the first mobile network write fails.
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          await setDoc(orderRef, safeOrder);
+        }
         setCloudError('');
-        return {
-          ok: true,
-          timedOut: outcome.status === 'timeout',
-          order: { ...safeOrder, firestoreId: safeOrder.orderId },
-        };
+        return { ok: true, order: { ...safeOrder, firestoreId: safeOrder.orderId } };
       }
 
       const docRef = await addDoc(collection(db, 'orders'), safeOrder);
