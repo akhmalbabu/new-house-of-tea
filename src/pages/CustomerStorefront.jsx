@@ -276,9 +276,9 @@ export function CustomerStorefront({ onNavigate }) {
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col items-center">
       {/* Responsive App Shell (Full Mobile Width -> Clean Centered 1160px Desktop Grid) */}
-      <div className="w-full max-w-[1160px] min-h-screen bg-[#0B0B0D] relative pb-28">
+      <div className="w-full max-w-[1160px] min-h-screen bg-[#0B0B0D] relative pb-[calc(7rem+env(safe-area-inset-bottom))] overflow-x-clip">
         {/* Sticky Dark Header (solid surface for zero GPU blur jank) */}
-        <header className="sticky top-0 z-30 bg-[#0B0B0D]/95 px-4 pt-3 pb-3 border-b border-[#2A2A32]">
+        <header className="sticky top-0 z-30 bg-[#0B0B0D]/95 px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3 border-b border-[#2A2A32]">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -943,7 +943,7 @@ export function CustomerStorefront({ onNavigate }) {
         {/* Fixed Bottom Navigation Bar (solid surface, zero GPU blur) */}
         <nav
           aria-label="Bottom Navigation"
-          className="fixed bottom-0 sm:bottom-3 left-1/2 -translate-x-1/2 w-full sm:max-w-[540px] z-30 bg-[#16161A] border-t sm:border border-[#2A2A32] sm:rounded-full px-2 pt-1.5 pb-2"
+          className="fixed bottom-0 sm:bottom-3 left-1/2 -translate-x-1/2 w-full sm:max-w-[540px] z-30 bg-[#16161A] border-t sm:border border-[#2A2A32] sm:rounded-full px-2 pt-1.5 pb-[max(env(safe-area-inset-bottom),8px)] sm:pb-2"
         >
           <div className="grid grid-cols-5 items-end">
             <button
@@ -1025,7 +1025,7 @@ export function CustomerStorefront({ onNavigate }) {
               className="w-[82%] max-w-[320px] bg-[#16161A] border-r border-[#2A2A32] h-full shadow-2xl flex flex-col justify-between animate-slide-right text-white"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="p-5 space-y-5 overflow-y-auto">
+              <div className="px-5 pt-[max(env(safe-area-inset-top),20px)] pb-5 space-y-5 overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <BrandLogo
                     brandColor={brandColor}
@@ -1095,7 +1095,7 @@ export function CustomerStorefront({ onNavigate }) {
                 </div>
               </div>
 
-              <div className="p-4 bg-[#0B0B0D] border-t border-[#2A2A32] text-[11px] text-[#B3B3BD] space-y-1">
+              <div className="px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] bg-[#0B0B0D] border-t border-[#2A2A32] text-[11px] text-[#B3B3BD] space-y-1">
                 <p className="font-bold text-white">
                   {storeSettings.displayPhone} / {storeSettings.landline}
                 </p>

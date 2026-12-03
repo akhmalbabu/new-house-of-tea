@@ -419,7 +419,7 @@ export function AdminPortal({ onNavigate }) {
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white pb-12">
       {/* Top Admin Header */}
-      <header className="sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 py-3">
+      <header className="sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -1608,7 +1608,7 @@ export function AdminPortal({ onNavigate }) {
               </div>
             </div>
 
-            <div className="p-4 border-t border-[#2A2A32] flex justify-end gap-2">
+            <div className="px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-[#2A2A32] flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEditingItem(null)}

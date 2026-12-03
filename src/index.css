@@ -21,17 +21,23 @@
   --border-dark: #2A2A32;
 }
 
-* {
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
 }
 
 html,
 body {
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
   background-color: #0B0B0D;
   color: #FFFFFF;
   font-family: var(--font-sans);
   overscroll-behavior-y: contain;
-  overflow-x: clip;
   color-scheme: dark;
 }
 

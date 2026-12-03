@@ -159,7 +159,7 @@ export function QuickOrderModal({ payload, onClose }) {
         </div>
 
         {/* Scroll Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 pb-[max(env(safe-area-inset-bottom),16px)] space-y-4">
           {placedOrder ? (
             <div className="space-y-4">
               <div className="app-card p-5 text-center space-y-2">
@@ -291,7 +291,7 @@ export function QuickOrderModal({ payload, onClose }) {
 
         {/* Sticky Footer */}
         {!placedOrder && (
-          <div className="bg-[#16161A] p-4 border-t border-[#2A2A32] space-y-2 shrink-0">
+          <div className="bg-[#16161A] px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-[#2A2A32] space-y-2 shrink-0">
             {!checkout.isValid && (
               <p className="text-[11px] text-[#B3B3BD] text-center">
                 Complete required fields (<span className="text-[#E4002B] font-bold">*</span>) to enable WhatsApp ordering

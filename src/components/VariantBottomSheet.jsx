@@ -215,7 +215,7 @@ export function VariantBottomSheet({
         </div>
 
         {/* Sticky bottom action bar */}
-        <div className="p-4 border-t border-[#2A2A32] bg-[#16161A] space-y-2.5 shrink-0">
+        <div className="px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-[#2A2A32] bg-[#16161A] space-y-2.5 shrink-0">
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
               <span className="text-xs text-[#B3B3BD] font-bold">Total for {itemNum}</span>

@@ -361,7 +361,7 @@ export function StaffPortal({ onNavigate }) {
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col">
       {/* Top Staff POS Bar */}
-      <header className="sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 py-3">
+      <header className="sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
