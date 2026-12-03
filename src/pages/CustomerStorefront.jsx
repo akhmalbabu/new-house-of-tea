@@ -19,9 +19,11 @@ import {
   Sparkles,
   Check,
   Flame,
+  Download,
 } from 'lucide-react';
 import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
+import { usePwaInstall } from '../utils/usePwaInstall';
 import { BrandLogo } from '../components/BrandLogo';
 import { VariantBottomSheet } from '../components/VariantBottomSheet';
 import { CartDrawer } from '../components/CartDrawer';
@@ -89,6 +91,7 @@ export function CustomerStorefront({ onNavigate }) {
     isLoading,
     cloudError,
   } = useStore();
+  const { canInstall, promptInstall } = usePwaInstall();
 
   const brandColor = storeSettings.brandColor || '#E4002B';
   const currency = storeSettings.currency || 'DHS';
@@ -293,7 +296,20 @@ export function CustomerStorefront({ onNavigate }) {
               />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
+              {canInstall && (
+                <button
+                  type="button"
+                  onClick={promptInstall}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-white text-xs font-extrabold shadow-md active:scale-95 transition-transform whitespace-nowrap cursor-pointer"
+                  style={{
+                    background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
+                  }}
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>Install App</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate('/staff')}
