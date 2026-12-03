@@ -1,9 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import {
-  INITIAL_STORE_SETTINGS,
-  INITIAL_MENU_ITEMS,
-  INITIAL_BANNERS,
-} from '../data/seedData';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { formatItemNumber, sortItemsByNumber } from './whatsapp';
 import { roundCurrency, toSafeNumber } from './pricing';
 import {
@@ -26,12 +21,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocs,
-  limit,
   onSnapshot,
-  query,
-  runTransaction,
-  serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
@@ -39,6 +29,34 @@ import {
 
 const STORAGE_NAMESPACE = 'nhot_prod_v1';
 const CART_STORAGE_KEY = `${STORAGE_NAMESPACE}_cart`;
+const LEGACY_STORAGE_KEYS = new Set([
+  'menuItems',
+  'menu',
+  'categories',
+  'hotOffers',
+  'banners',
+  'orders',
+  'staffAccounts',
+  'staff',
+  'storeSettings',
+  'settings',
+]);
+
+const EMPTY_STORE_SETTINGS = {
+  nameEn: '',
+  nameAr: '',
+  shortNameAr: '',
+  tagline: '',
+  whatsappNumber: '',
+  displayPhone: '',
+  landline: '',
+  instagram: '',
+  address: '',
+  addressAr: '',
+  currency: 'DHS',
+  deliveryFee: 0,
+  brandColor: '#E4002B',
+};
 
 function readCart() {
   try {
@@ -59,12 +77,16 @@ function writeCart(cart) {
   }
 }
 
-function clearNonCartStorage() {
+function clearLegacyStorage() {
   try {
     const keysToRemove = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);
-      if (key && key.startsWith('nhot_') && key !== CART_STORAGE_KEY) {
+      if (
+        key &&
+        key !== CART_STORAGE_KEY &&
+        (key.startsWith('nhot_') || LEGACY_STORAGE_KEYS.has(key))
+      ) {
         keysToRemove.push(key);
       }
     }
@@ -74,10 +96,10 @@ function clearNonCartStorage() {
   }
 }
 
-clearNonCartStorage();
+clearLegacyStorage();
 
 function withoutLegacyPassword(settings) {
-  const safe = { ...INITIAL_STORE_SETTINGS, ...(settings || {}) };
+  const safe = { ...EMPTY_STORE_SETTINGS, ...(settings || {}) };
   delete safe.adminPassword;
   return safe;
 }
@@ -120,17 +142,6 @@ function describeFirebaseError(error) {
   return error?.message || 'Firebase connection failed. Check your internet connection and Firestore Rules.';
 }
 
-async function replaceCollection(collectionName, items) {
-  const current = await getDocs(collection(db, collectionName));
-  const batch = writeBatch(db);
-  current.docs.forEach((snapshot) => batch.delete(snapshot.ref));
-  items.forEach((item) => {
-    const { id, ...data } = item;
-    batch.set(doc(db, collectionName, String(id)), data);
-  });
-  await batch.commit();
-}
-
 function cloudSafeOrder(order) {
   const { firestoreId, ...orderData } = order;
   return {
@@ -149,20 +160,21 @@ function cloudSafeOrder(order) {
 const StoreContext = createContext(null);
 
 export function StoreProvider({ children }) {
-  const [storeSettings, setStoreSettings] = useState(() => withoutLegacyPassword(INITIAL_STORE_SETTINGS));
-  const [menuItems, setMenuItems] = useState(() => sortItemsByNumber(INITIAL_MENU_ITEMS));
-  const [banners, setBanners] = useState(() => INITIAL_BANNERS);
+  const [storeSettings, setStoreSettings] = useState(() => withoutLegacyPassword());
+  const [menuItems, setMenuItems] = useState([]);
+  const [banners, setBanners] = useState([]);
   const [staffAccounts, setStaffAccounts] = useState([]);
   const [orders, setOrders] = useState([]);
   const [cart, setCart] = useState(readCart);
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [currentStaff, setCurrentStaff] = useState(null);
   const [isAuthReady, setIsAuthReady] = useState(!isFirebaseConfigured);
-  const [isCloudInitialized, setIsCloudInitialized] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [cloudError, setCloudError] = useState(() => (isFirebaseConfigured ? '' : firebaseConfigError));
-  const [isSeedingCloudData, setIsSeedingCloudData] = useState(false);
-  const initializedRef = useRef(false);
-  const seedAttemptedRef = useRef(false);
+
+  useEffect(() => {
+    clearLegacyStorage();
+  }, []);
 
   const reportCloudError = useCallback((error) => {
     setCloudError(describeFirebaseError(error));
@@ -193,12 +205,23 @@ export function StoreProvider({ children }) {
   // Only the customer cart persists locally on the device; catalog, settings, orders, and staff sync via Firestore.
   useEffect(() => writeCart(cart), [cart]);
 
-  // Firestore real-time listeners for public menu, banners, and store settings.
+  // Firestore real-time listeners (single source of truth for menu, banners, and store settings).
   useEffect(() => {
     if (!db) {
       setCloudError(firebaseConfigError);
+      setIsLoading(false);
       return undefined;
     }
+
+    let settingsSettled = false;
+    let menuSettled = false;
+    let bannersSettled = false;
+
+    const markInitialResponse = () => {
+      if (settingsSettled && menuSettled && bannersSettled) {
+        setIsLoading(false);
+      }
+    };
 
     const settingsUnsub = onSnapshot(
       doc(db, 'settings', 'main'),
@@ -206,141 +229,53 @@ export function StoreProvider({ children }) {
         if (snapshot.exists()) {
           setStoreSettings(withoutLegacyPassword(snapshot.data().value));
         }
+        settingsSettled = true;
+        markInitialResponse();
         setCloudError('');
       },
-      reportCloudError
+      (error) => {
+        settingsSettled = true;
+        markInitialResponse();
+        reportCloudError(error);
+      }
     );
 
     const menuUnsub = onSnapshot(
       collection(db, 'menuItems'),
       (snapshot) => {
-        if (snapshot.size > 0 || initializedRef.current) {
-          setMenuItems(sortItemsByNumber(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))));
-        }
+        setMenuItems(sortItemsByNumber(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))));
+        menuSettled = true;
+        markInitialResponse();
         setCloudError('');
       },
-      reportCloudError
+      (error) => {
+        menuSettled = true;
+        markInitialResponse();
+        reportCloudError(error);
+      }
     );
 
     const bannersUnsub = onSnapshot(
       collection(db, 'banners'),
       (snapshot) => {
-        if (snapshot.size > 0 || initializedRef.current) {
-          setBanners(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
-        }
+        setBanners(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
+        bannersSettled = true;
+        markInitialResponse();
         setCloudError('');
       },
-      reportCloudError
-    );
-
-    const metaUnsub = onSnapshot(
-      doc(db, 'metadata', 'app'),
-      async (snapshot) => {
-        const initialized = snapshot.exists() && snapshot.data().initialized === true;
-        initializedRef.current = initialized;
-        setIsCloudInitialized(initialized);
-        if (!initialized) return;
-
-        try {
-          const [settingsSnapshot, menuSnapshot, bannersSnapshot] = await Promise.all([
-            getDoc(doc(db, 'settings', 'main')),
-            getDocs(collection(db, 'menuItems')),
-            getDocs(collection(db, 'banners')),
-          ]);
-          if (settingsSnapshot.exists()) {
-            setStoreSettings(withoutLegacyPassword(settingsSnapshot.data().value));
-          }
-          setMenuItems(sortItemsByNumber(menuSnapshot.docs.map((item) => ({ id: item.id, ...item.data() }))));
-          setBanners(bannersSnapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
-          setCloudError('');
-        } catch (error) {
-          reportCloudError(error);
-        }
-      },
-      reportCloudError
+      (error) => {
+        bannersSettled = true;
+        markInitialResponse();
+        reportCloudError(error);
+      }
     );
 
     return () => {
       settingsUnsub();
       menuUnsub();
       bannersUnsub();
-      metaUnsub();
     };
   }, [reportCloudError]);
-
-  // Seed Firestore from seedData.js ONLY if the menuItems collection is genuinely empty.
-  const seedInitialDataIfEmpty = useCallback(async () => {
-    if (!isAdminLoggedIn || !db) {
-      return { ok: false, error: 'Sign in as admin before initializing Firestore.' };
-    }
-    setIsSeedingCloudData(true);
-    const result = await runCloudAction(async () => {
-      const [existingMenu, existingBanners] = await Promise.all([
-        getDocs(query(collection(db, 'menuItems'), limit(1))),
-        getDocs(query(collection(db, 'banners'), limit(1))),
-      ]);
-      const metadataRef = doc(db, 'metadata', 'app');
-      const settingsRef = doc(db, 'settings', 'main');
-
-      if (!existingMenu.empty) {
-        await runTransaction(db, async (transaction) => {
-          const [metaSnap, settingsSnap] = await Promise.all([
-            transaction.get(metadataRef),
-            transaction.get(settingsRef),
-          ]);
-          if (!metaSnap.exists()) {
-            transaction.set(metadataRef, { initialized: true, importedAt: serverTimestamp() });
-          }
-          if (!settingsSnap.exists()) {
-            transaction.set(settingsRef, { value: withoutLegacyPassword(INITIAL_STORE_SETTINGS) });
-          }
-        });
-        initializedRef.current = true;
-        setIsCloudInitialized(true);
-        return;
-      }
-
-      await runTransaction(db, async (transaction) => {
-        const [metaSnap, settingsSnap] = await Promise.all([
-          transaction.get(metadataRef),
-          transaction.get(settingsRef),
-        ]);
-        if (metaSnap.exists() && metaSnap.data().initialized === true) {
-          return;
-        }
-        transaction.set(metadataRef, { initialized: true, importedAt: serverTimestamp() });
-        if (!settingsSnap.exists()) {
-          transaction.set(settingsRef, { value: withoutLegacyPassword(INITIAL_STORE_SETTINGS) });
-        }
-        INITIAL_MENU_ITEMS.forEach((item) => {
-          const { id, ...data } = item;
-          transaction.set(doc(db, 'menuItems', String(id)), data);
-        });
-        if (existingBanners.empty) {
-          INITIAL_BANNERS.forEach((banner) => {
-            const { id, ...data } = banner;
-            transaction.set(doc(db, 'banners', String(id)), data);
-          });
-        }
-      });
-
-      initializedRef.current = true;
-      setIsCloudInitialized(true);
-    });
-    setIsSeedingCloudData(false);
-    return result;
-  }, [isAdminLoggedIn, runCloudAction]);
-
-  // Automatically check and seed empty database once when Admin is authenticated.
-  useEffect(() => {
-    if (!isAdminLoggedIn) {
-      seedAttemptedRef.current = false;
-      return;
-    }
-    if (isCloudInitialized || seedAttemptedRef.current) return;
-    seedAttemptedRef.current = true;
-    seedInitialDataIfEmpty();
-  }, [isAdminLoggedIn, isCloudInitialized, seedInitialDataIfEmpty]);
 
   // Keep the signed-in staff session reactive if their account is deactivated or deleted.
   useEffect(() => {
@@ -577,18 +512,6 @@ export function StoreProvider({ children }) {
     [menuItems, updateMenuItem]
   );
 
-  const resetMenuToDefault = useCallback(() => {
-    setMenuItems(sortItemsByNumber(INITIAL_MENU_ITEMS));
-    setBanners(INITIAL_BANNERS);
-    if (isAdminLoggedIn && db) {
-      runCloudAction(async () => {
-        await replaceCollection('menuItems', INITIAL_MENU_ITEMS);
-        await replaceCollection('banners', INITIAL_BANNERS);
-        await setDoc(doc(db, 'metadata', 'app'), { initialized: true, importedAt: serverTimestamp() });
-      });
-    }
-  }, [isAdminLoggedIn, runCloudAction]);
-
   const addBanner = useCallback(
     (banner) => {
       const item = { ...banner, id: `banner-${Date.now()}`, active: true };
@@ -808,7 +731,6 @@ export function StoreProvider({ children }) {
     toggleStock,
     toggleVisibility,
     toggleOfferPin,
-    resetMenuToDefault,
     banners,
     addBanner,
     updateBanner,
@@ -834,10 +756,8 @@ export function StoreProvider({ children }) {
     loginStaff,
     logoutStaff,
     isAuthReady,
-    isCloudInitialized,
+    isLoading,
     cloudError,
-    isSeedingCloudData,
-    seedInitialDataIfEmpty,
   };
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

@@ -46,18 +46,24 @@ export function BrandLogo({
       {!compact && (
         <div className="min-w-0 leading-tight">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="font-extrabold text-[15px] tracking-tight text-white truncate">
-              {storeName}
-            </span>
+            {storeName ? (
+              <span className="font-extrabold text-[15px] tracking-tight text-white truncate">
+                {storeName}
+              </span>
+            ) : (
+              <span className="inline-block h-4 w-36 sm:w-44 rounded-full bg-[#222229] animate-pulse" />
+            )}
           </div>
-          {nameAr && (
+          {nameAr ? (
             <p
               dir={isArabicSubtitle ? 'rtl' : 'ltr'}
               className={`${isArabicSubtitle ? 'font-arabic text-right' : ''} text-[12px] font-bold truncate text-[#FF8A00]`}
             >
               {nameAr}
             </p>
-          )}
+          ) : !storeName ? (
+            <span className="inline-block h-3 w-28 rounded-full bg-[#222229] animate-pulse mt-1" />
+          ) : null}
         </div>
       )}
     </div>

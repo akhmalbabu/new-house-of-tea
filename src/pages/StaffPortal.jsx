@@ -17,7 +17,7 @@ import {
   CheckCircle2,
   X,
 } from 'lucide-react';
-import { CATEGORIES } from '../data/seedData';
+import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { VariantBottomSheet } from '../components/VariantBottomSheet';
@@ -40,6 +40,7 @@ export function StaffPortal({ onNavigate }) {
     loginStaff,
     logoutStaff,
     isAuthReady,
+    isLoading,
     orders,
     addOrder,
     updateOrderStatus,
@@ -484,6 +485,26 @@ export function StaffPortal({ onNavigate }) {
             </div>
 
             {/* Rapid Tap Product Tiles */}
+            {isLoading ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((id) => (
+                  <div key={id} className="app-card p-2.5 space-y-2 animate-pulse">
+                    <div className="flex items-start gap-2">
+                      <div className="w-12 aspect-[3/4] rounded-xl bg-[#222229] shrink-0" />
+                      <div className="flex-1 space-y-1.5">
+                        <div className="h-4 w-10 rounded bg-[#222229]" />
+                        <div className="h-3.5 w-full rounded-full bg-[#222229]" />
+                        <div className="h-3 w-2/3 rounded-full bg-[#222229]" />
+                      </div>
+                    </div>
+                    <div className="pt-1.5 border-t border-[#2A2A32] flex items-center justify-between">
+                      <div className="h-4 w-14 rounded-full bg-[#222229]" />
+                      <div className="w-6 h-6 rounded-full bg-[#222229]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
               {filteredItems.map((item, idx) => {
                 const pricing = getItemPricing(item);
@@ -545,6 +566,7 @@ export function StaffPortal({ onNavigate }) {
                 );
               })}
             </div>
+            )}
           </div>
 
           {/* Right: POS Ticket & Checkout */}
