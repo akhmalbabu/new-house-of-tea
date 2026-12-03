@@ -20,7 +20,7 @@ import {
   Check,
   Flame,
 } from 'lucide-react';
-import { CATEGORIES } from '../data/seedData';
+import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { VariantBottomSheet } from '../components/VariantBottomSheet';
@@ -31,6 +31,52 @@ import { ProductCard } from '../components/ProductCard';
 import { formatItemNumber, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem } from '../utils/pricing';
 
+function BannerSkeleton() {
+  return (
+    <div className="rounded-[20px] bg-[#16161A] border border-[#2A2A32] p-4 sm:p-6 flex items-center justify-between gap-3 sm:gap-4 animate-pulse">
+      <div className="flex-1 space-y-2.5 min-w-0">
+        <div className="h-4 w-24 rounded-full bg-[#222229]" />
+        <div className="h-6 w-3/4 max-w-[260px] rounded-full bg-[#222229]" />
+        <div className="h-3.5 w-44 rounded-full bg-[#222229]" />
+        <div className="h-3 w-5/6 max-w-[340px] rounded-full bg-[#222229]" />
+        <div className="h-8 w-28 rounded-full bg-[#222229] mt-2" />
+      </div>
+      <div className="w-24 aspect-[3/4] sm:w-36 rounded-2xl bg-[#222229] shrink-0 border border-[#2A2A32]" />
+    </div>
+  );
+}
+
+function ProductCardSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      className="app-card overflow-hidden flex flex-col justify-between animate-pulse"
+    >
+      <div>
+        <div className="relative w-full aspect-[3/4] bg-[#222229]">
+          <div className="absolute top-2.5 left-2.5 h-6 w-11 rounded-lg bg-[#2A2A32]" />
+        </div>
+        <div className="p-3 pb-1.5 space-y-2">
+          <div className="h-4 w-4/5 rounded-full bg-[#222229]" />
+          <div className="h-3 w-3/5 rounded-full bg-[#222229] ml-auto" />
+          <div className="h-3 w-full rounded-full bg-[#222229]" />
+        </div>
+      </div>
+      <div className="px-3 pb-3 pt-2 space-y-2.5">
+        <div className="border-t border-[#2A2A32] pt-2">
+          <div className="h-6 w-20 rounded-full bg-[#222229]" />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <div className="h-8 w-full rounded-xl bg-[#222229]" />
+          <div className="h-8 w-full rounded-xl bg-[#222229]" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const SKELETON_CARD_IDS = [1, 2, 3, 4, 5, 6, 7, 8];
+
 export function CustomerStorefront({ onNavigate }) {
   const {
     storeSettings,
@@ -40,6 +86,7 @@ export function CustomerStorefront({ onNavigate }) {
     cartCount,
     cartTotal,
     addToCart,
+    isLoading,
     cloudError,
   } = useStore();
 
@@ -285,9 +332,13 @@ export function CustomerStorefront({ onNavigate }) {
             </div>
           </div>
 
-          <p className="text-[11px] text-[#B3B3BD] font-medium mt-1.5 truncate pl-0.5">
-            {storeSettings.tagline}
-          </p>
+          {storeSettings.tagline ? (
+            <p className="text-[11px] text-[#B3B3BD] font-medium mt-1.5 truncate pl-0.5">
+              {storeSettings.tagline}
+            </p>
+          ) : isLoading ? (
+            <div className="h-3 w-56 rounded-full bg-[#16161A] animate-pulse mt-2" />
+          ) : null}
 
           {/* Pill-Shaped Live Search Bar + Filter Toggle */}
           {(activeTab === 'home' || activeTab === 'menu') && (
@@ -379,7 +430,12 @@ export function CustomerStorefront({ onNavigate }) {
               </div>
             )}
             {/* Hero Promo Banner Carousel */}
-            {activeTab === 'home' && !debouncedQuery && activeBanners.length > 0 && (
+            {activeTab === 'home' && !debouncedQuery && isLoading && (
+              <section aria-label="Loading promotions">
+                <BannerSkeleton />
+              </section>
+            )}
+            {activeTab === 'home' && !debouncedQuery && !isLoading && activeBanners.length > 0 && (
               <section aria-label="Promotions">
                 <div
                   ref={bannerScrollRef}
@@ -463,7 +519,9 @@ export function CustomerStorefront({ onNavigate }) {
                   Categories <span dir="rtl" className="font-arabic text-xs text-[#FF8A00] font-semibold mr-1">الأقسام</span>
                 </h2>
                 <span className="text-[11px] font-bold text-[#B3B3BD]">
-                  {filteredItems.length} {filteredItems.length === 1 ? 'item' : 'items'}
+                  {isLoading
+                    ? 'Loading...'
+                    : `${filteredItems.length} ${filteredItems.length === 1 ? 'item' : 'items'}`}
                 </span>
               </div>
 
@@ -571,11 +629,23 @@ export function CustomerStorefront({ onNavigate }) {
                   </h2>
                 </div>
                 <span className="text-xs font-bold text-[#B3B3BD]">
-                  {filteredItems.length} {filteredItems.length === 1 ? 'item' : 'items'}
+                  {isLoading
+                    ? 'Syncing live menu...'
+                    : `${filteredItems.length} ${filteredItems.length === 1 ? 'item' : 'items'}`}
                 </span>
               </div>
 
-              {filteredItems.length === 0 ? (
+              {isLoading ? (
+                <div
+                  aria-busy="true"
+                  aria-label="Loading menu items"
+                  className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4"
+                >
+                  {SKELETON_CARD_IDS.map((skeletonId) => (
+                    <ProductCardSkeleton key={skeletonId} />
+                  ))}
+                </div>
+              ) : filteredItems.length === 0 ? (
                 <div className="app-card p-8 text-center space-y-2.5">
                   <p className="text-sm font-extrabold text-white">No items match your search</p>
                   <p className="text-xs text-[#B3B3BD]">
@@ -629,58 +699,73 @@ export function CustomerStorefront({ onNavigate }) {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {activeBanners.map((banner) => (
-                <div
-                  key={banner.id}
-                  className={`rounded-[20px] bg-gradient-to-br ${
-                    banner.bgGradient || 'from-[#E4002B] to-[#FF6B00]'
-                  } text-white p-4 flex items-center justify-between gap-3 shadow-lg border border-white/10`}
-                >
-                  <div className="space-y-1.5 flex-1">
-                    {banner.badge && (
-                      <span className="inline-block px-2 py-0.5 rounded-full bg-black/35 text-[10px] font-extrabold uppercase text-[#FF8A00]">
-                        {banner.badge}
-                      </span>
-                    )}
-                    <h3 className="text-base font-extrabold">{banner.titleEn}</h3>
-                    <p dir="rtl" className="font-arabic text-xs text-white/90 text-right">{banner.titleAr}</p>
-                    <p className="text-xs text-white/85">{banner.subtitleEn}</p>
-                    <button
-                      type="button"
-                      onClick={() => handleBannerOrderNow(banner)}
-                      className="mt-1 px-4 py-1.5 rounded-full bg-[#0B0B0D] text-white font-extrabold text-xs border border-white/20 cursor-pointer"
-                    >
-                      {banner.ctaText || 'Order Now'}
-                    </button>
+            {isLoading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <BannerSkeleton />
+                <BannerSkeleton />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {activeBanners.map((banner) => (
+                  <div
+                    key={banner.id}
+                    className={`rounded-[20px] bg-gradient-to-br ${
+                      banner.bgGradient || 'from-[#E4002B] to-[#FF6B00]'
+                    } text-white p-4 flex items-center justify-between gap-3 shadow-lg border border-white/10`}
+                  >
+                    <div className="space-y-1.5 flex-1">
+                      {banner.badge && (
+                        <span className="inline-block px-2 py-0.5 rounded-full bg-black/35 text-[10px] font-extrabold uppercase text-[#FF8A00]">
+                          {banner.badge}
+                        </span>
+                      )}
+                      <h3 className="text-base font-extrabold">{banner.titleEn}</h3>
+                      <p dir="rtl" className="font-arabic text-xs text-white/90 text-right">{banner.titleAr}</p>
+                      <p className="text-xs text-white/85">{banner.subtitleEn}</p>
+                      <button
+                        type="button"
+                        onClick={() => handleBannerOrderNow(banner)}
+                        className="mt-1 px-4 py-1.5 rounded-full bg-[#0B0B0D] text-white font-extrabold text-xs border border-white/20 cursor-pointer"
+                      >
+                        {banner.ctaText || 'Order Now'}
+                      </button>
+                    </div>
+                    <MenuImage
+                      src={banner.image}
+                      alt={banner.titleEn}
+                      eager={false}
+                      wrapperClassName="w-24 aspect-[3/4] rounded-2xl border border-white/25 shrink-0"
+                    />
                   </div>
-                  <MenuImage
-                    src={banner.image}
-                    alt={banner.titleEn}
-                    eager={false}
-                    wrapperClassName="w-24 aspect-[3/4] rounded-2xl border border-white/25 shrink-0"
-                  />
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
 
             <div className="space-y-2.5">
               <h3 className="text-sm font-extrabold text-white">Discounted Deals & Specials</h3>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-                {allOfferItems.map((item, idx) => (
-                  <ProductCard
-                    key={`tab-offer-${item.id}`}
-                    item={item}
-                    isOfferHighlight={isHotOfferItem(item)}
-                    eager={idx < 4}
-                    inCartQty={itemQtyInCart[item.id] || 0}
-                    brandColor={brandColor}
-                    currency={currency}
-                    onAddToCart={handleAddToCartClick}
-                    onOrderWhatsApp={handleOrderViaWhatsAppClick}
-                  />
-                ))}
-              </div>
+              {isLoading ? (
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                  {SKELETON_CARD_IDS.slice(0, 4).map((skeletonId) => (
+                    <ProductCardSkeleton key={`offer-skel-${skeletonId}`} />
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                  {allOfferItems.map((item, idx) => (
+                    <ProductCard
+                      key={`tab-offer-${item.id}`}
+                      item={item}
+                      isOfferHighlight={isHotOfferItem(item)}
+                      eager={idx < 4}
+                      inCartQty={itemQtyInCart[item.id] || 0}
+                      brandColor={brandColor}
+                      currency={currency}
+                      onAddToCart={handleAddToCartClick}
+                      onOrderWhatsApp={handleOrderViaWhatsAppClick}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           </main>
         )}
@@ -718,14 +803,14 @@ export function CustomerStorefront({ onNavigate }) {
                     <p className="text-xs font-extrabold text-white">Call / Order Desk</p>
                     <div className="flex flex-wrap gap-2">
                       <a
-                        href={`tel:${storeSettings.displayPhone.replace(/\D/g, '')}`}
+                        href={`tel:${(storeSettings.displayPhone || '').replace(/\D/g, '')}`}
                         className="text-xs font-bold underline text-[#FF8A00]"
                       >
                         {storeSettings.displayPhone}
                       </a>
                       <span className="text-xs text-[#666670]">/</span>
                       <a
-                        href={`tel:${storeSettings.landline.replace(/\D/g, '')}`}
+                        href={`tel:${(storeSettings.landline || '').replace(/\D/g, '')}`}
                         className="text-xs font-bold underline text-white"
                       >
                         {storeSettings.landline}
@@ -807,14 +892,14 @@ export function CustomerStorefront({ onNavigate }) {
               <p className="font-bold text-white">
                 WhatsApp / Tel:{' '}
                 <a
-                  href={`tel:${storeSettings.displayPhone.replace(/\D/g, '')}`}
+                  href={`tel:${(storeSettings.displayPhone || '').replace(/\D/g, '')}`}
                   className="text-[#FF8A00] underline"
                 >
                   {storeSettings.displayPhone}
                 </a>{' '}
                 /{' '}
                 <a
-                  href={`tel:${storeSettings.landline.replace(/\D/g, '')}`}
+                  href={`tel:${(storeSettings.landline || '').replace(/\D/g, '')}`}
                   className="text-white underline"
                 >
                   {storeSettings.landline}

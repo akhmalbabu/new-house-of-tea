@@ -16,21 +16,15 @@ import {
   ClipboardList,
   Settings,
   UtensilsCrossed,
-  RotateCcw,
   Save,
   Flame,
 } from 'lucide-react';
-import { CATEGORIES, INITIAL_MENU_ITEMS } from '../data/seedData';
+import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { MenuImage } from '../components/MenuImage';
 import { formatItemNumber, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
-
-const PRESET_IMAGES = INITIAL_MENU_ITEMS.map((item) => ({
-  label: `${item.itemNumber} ${item.nameEn}`,
-  path: item.image,
-}));
 
 const BADGE_OPTIONS = ['', 'BESTSELLER', 'POPULAR', 'FAMILY PACK', 'SPECIAL'];
 
@@ -61,7 +55,6 @@ export function AdminPortal({ onNavigate }) {
     toggleStock,
     toggleVisibility,
     toggleOfferPin,
-    resetMenuToDefault,
     banners,
     addBanner,
     updateBanner,
@@ -76,11 +69,32 @@ export function AdminPortal({ onNavigate }) {
     loginAdmin,
     logoutAdmin,
     isAuthReady,
-    isCloudInitialized,
+    isLoading,
     cloudError,
-    isSeedingCloudData,
-    seedInitialDataIfEmpty,
   } = useStore();
+
+  const presetImages = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    sortItemsByNumber(menuItems).forEach((item) => {
+      if (item.image && !seen.has(item.image)) {
+        seen.add(item.image);
+        list.push({
+          label: `${formatItemNumber(item)} ${item.nameEn}`,
+          path: item.image,
+        });
+      }
+    });
+    for (let n = 1; n <= 51; n += 1) {
+      const padded = String(n).padStart(2, '0');
+      const path = `/images/${padded}.webp`;
+      if (!seen.has(path)) {
+        seen.add(path);
+        list.push({ label: `Studio Photo #${padded}`, path });
+      }
+    }
+    return list;
+  }, [menuItems]);
 
   const brandColor = storeSettings.brandColor || '#E4002B';
   const currency = storeSettings.currency || 'DHS';
@@ -480,35 +494,13 @@ export function AdminPortal({ onNavigate }) {
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto px-4 pt-4 space-y-2">
-        {cloudError && (
+      {cloudError && (
+        <div className="max-w-6xl mx-auto px-4 pt-4">
           <div className="app-card px-4 py-3 border border-[#E4002B]/50 text-xs text-[#FFB0B0]">
             Firestore: {cloudError}
           </div>
-        )}
-        {!isCloudInitialized && (
-          <div className="app-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[#FF8A00]/40">
-            <div>
-              <p className="text-sm font-extrabold text-white">Firestore menu initialization pending</p>
-              <p className="text-xs text-[#B3B3BD] mt-1">
-                Seed the default 51 menu items, promo banners, and store settings into Firestore if the collection is empty.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={isSeedingCloudData}
-              onClick={async () => {
-                const result = await seedInitialDataIfEmpty();
-                notify(result.ok ? 'Firestore menu initialized cleanly' : result.error);
-              }}
-              className="px-4 py-2.5 rounded-full text-white text-xs font-extrabold disabled:opacity-50 cursor-pointer shrink-0"
-              style={{ background: `linear-gradient(135deg, ${brandColor}, #FF6B00)` }}
-            >
-              {isSeedingCloudData ? 'Initializing...' : 'Initialize Firestore Menu'}
-            </button>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-5 right-4 sm:right-5 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
@@ -559,6 +551,23 @@ export function AdminPortal({ onNavigate }) {
               </button>
             </div>
 
+            {isLoading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {[1, 2, 3, 4, 5, 6].map((id) => (
+                  <div key={id} className="app-card p-3.5 space-y-3 animate-pulse">
+                    <div className="flex items-start gap-3">
+                      <div className="w-16 aspect-[3/4] rounded-2xl bg-[#222229] shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <div className="h-4 w-24 rounded-full bg-[#222229]" />
+                        <div className="h-4 w-3/4 rounded-full bg-[#222229]" />
+                        <div className="h-3 w-1/2 rounded-full bg-[#222229] ml-auto" />
+                        <div className="h-4 w-20 rounded-full bg-[#222229]" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredMenu.map((item, idx) => {
                 const hasVariants = item.variants && item.variants.length > 0;
@@ -717,6 +726,7 @@ export function AdminPortal({ onNavigate }) {
                 );
               })}
             </div>
+            )}
           </div>
         )}
 
@@ -1256,19 +1266,7 @@ export function AdminPortal({ onNavigate }) {
 
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#2A2A32]">
-              <button
-                type="button"
-                onClick={() => {
-                  resetMenuToDefault();
-                  notify('Menu restored to default 51 items');
-                }}
-                className="px-4 py-2.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00] text-xs font-bold text-[#B3B3BD] hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Restore Default 51 Menu Items</span>
-              </button>
-
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-[#2A2A32]">
               <button
                 type="submit"
                 className="px-6 py-3 rounded-full text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-lg cursor-pointer"
@@ -1598,7 +1596,7 @@ export function AdminPortal({ onNavigate }) {
                         className="px-2.5 py-1 rounded-full bg-[#16161A] border border-[#2A2A32] text-white font-bold"
                       >
                         <option value="">Pick studio photo...</option>
-                        {PRESET_IMAGES.map((img) => (
+                        {presetImages.map((img) => (
                           <option key={img.path} value={img.path}>
                             {img.label}
                           </option>
@@ -1698,7 +1696,7 @@ export function AdminPortal({ onNavigate }) {
               onChange={(e) => setEditingBanner((b) => ({ ...b, image: e.target.value }))}
               className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white font-bold"
             >
-              {PRESET_IMAGES.map((img) => (
+              {presetImages.map((img) => (
                 <option key={img.path} value={img.path}>
                   Photo: {img.label}
                 </option>
