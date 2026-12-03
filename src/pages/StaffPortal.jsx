@@ -24,6 +24,8 @@ import { BrandLogo } from '../components/BrandLogo';
 import { VariantBottomSheet } from '../components/VariantBottomSheet';
 import { MenuImage } from '../components/MenuImage';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
+import { IncomingOrderBanner } from '../components/IncomingOrderBanner';
+import { useIncomingOrderAlert } from '../utils/useIncomingOrderAlert';
 import {
   buildWhatsAppOrderText,
   buildWhatsAppUrl,
@@ -41,6 +43,7 @@ export function StaffPortal({ onNavigate }) {
     loginStaff,
     logoutStaff,
     isAuthReady,
+    isOrdersReady,
     isLoading,
     orders,
     addOrder,
@@ -67,6 +70,8 @@ export function StaffPortal({ onNavigate }) {
   const [customerPhone, setCustomerPhone] = useState('');
   const [orderType, setOrderType] = useState('Counter Pickup');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
+  const [discountMode, setDiscountMode] = useState('AED');
+  const [discountValue, setDiscountValue] = useState('');
   const [cashPaid, setCashPaid] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -75,6 +80,14 @@ export function StaffPortal({ onNavigate }) {
   const [posError, setPosError] = useState('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const toastTimerRef = useRef(null);
+
+  const { soundEnabled, toggleSound, testSound, pendingCustomerOrders } =
+    useIncomingOrderAlert({
+      orders,
+      isOrdersReady,
+      isActive: Boolean(currentStaff),
+      currency,
+    });
 
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
@@ -118,15 +131,31 @@ export function StaffPortal({ onNavigate }) {
     );
   }, [menuItems, selectedCategory, search]);
 
-  const ticketTotal = useMemo(
+  const itemsSubtotal = useMemo(
     () =>
       roundCurrency(
         ticket.reduce(
-          (s, item) => s + toSafeNumber(item.unitPrice, 0) * toSafeNumber(item.quantity, 0),
+          (s, item) =>
+            s +
+            toSafeNumber(item.price ?? item.unitPrice, 0) * toSafeNumber(item.quantity, 0),
           0
         )
       ),
     [ticket]
+  );
+
+  const discountAmount = useMemo(() => {
+    const rawVal = Math.max(0, Number(discountValue) || 0);
+    if (rawVal <= 0 || itemsSubtotal <= 0) return 0;
+    if (discountMode === '%') {
+      return Math.min(itemsSubtotal, Number(((itemsSubtotal * rawVal) / 100).toFixed(2)));
+    }
+    return Math.min(itemsSubtotal, Number(rawVal.toFixed(2)));
+  }, [discountMode, discountValue, itemsSubtotal]);
+
+  const finalTotal = useMemo(
+    () => Math.max(0, Number((itemsSubtotal - discountAmount).toFixed(2))),
+    [itemsSubtotal, discountAmount]
   );
 
   const ticketCount = useMemo(
@@ -155,6 +184,12 @@ export function StaffPortal({ onNavigate }) {
         ? toSafeNumber(variant.price, toSafeNumber(item.price, 0))
         : toSafeNumber(item.price, 0)
     );
+    const rawOriginal = roundCurrency(
+      variant
+        ? toSafeNumber(variant.originalPrice, unitPrice)
+        : toSafeNumber(item.originalPrice, unitPrice)
+    );
+    const originalPrice = rawOriginal > unitPrice ? rawOriginal : unitPrice;
     const qtyToAdd = Math.max(1, Math.round(toSafeNumber(qty, 1)));
     const cartKey = `${item.id}::${variantId}`;
 
@@ -178,6 +213,8 @@ export function StaffPortal({ onNavigate }) {
           variantId,
           variantLabel,
           unitPrice,
+          price: unitPrice,
+          originalPrice,
           quantity: qtyToAdd,
         },
       ];
@@ -218,8 +255,11 @@ export function StaffPortal({ onNavigate }) {
       const activeUid = auth?.currentUser?.uid || currentStaff.id;
       const orderId = `POS-${Date.now().toString().slice(-6)}`;
       const isoNow = new Date().toISOString();
-      const subtotalValue = Number(roundCurrency(ticketTotal));
-      const totalValue = Number(roundCurrency(ticketTotal));
+      const subtotalValue = Number(itemsSubtotal);
+      const totalValue = Number(finalTotal);
+      const discountNote =
+        discountAmount > 0 ? `[POS Discount: -${discountAmount.toFixed(2)} AED]` : '';
+      const combinedNotes = [notes?.trim(), discountNote].filter(Boolean).join(' ');
 
       const payload = {
         orderId,
@@ -229,7 +269,7 @@ export function StaffPortal({ onNavigate }) {
         customerName: customerName?.trim() || 'Walk-in Customer',
         customerPhone: customerPhone?.trim() || '',
         orderType: orderType || 'Counter / POS',
-        notes: notes?.trim() || '',
+        notes: combinedNotes,
         paymentMethod: paymentMethod || 'Cash',
         items: ticket.map((t) => ({ ...t })),
         subtotal: subtotalValue,
@@ -254,6 +294,7 @@ export function StaffPortal({ onNavigate }) {
       setTicket([]);
       setCustomerName('');
       setCustomerPhone('');
+      setDiscountValue('');
       setCashPaid('');
       setNotes('');
 
@@ -444,6 +485,30 @@ export function StaffPortal({ onNavigate }) {
               </button>
             </div>
 
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleSound}
+                className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer transition-colors ${
+                  soundEnabled
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                    : 'bg-[#0B0B0D] border-[#2A2A32] text-[#B3B3BD]'
+                }`}
+              >
+                {soundEnabled ? '🔔 Sound ON' : '🔕 Muted'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  testSound();
+                  showNotice('POS order chime tested');
+                }}
+                className="px-2.5 py-1.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00] text-xs font-bold text-[#FF8A00] cursor-pointer"
+              >
+                Test Bell
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={logoutStaff}
@@ -468,6 +533,27 @@ export function StaffPortal({ onNavigate }) {
         <div className="no-print fixed top-16 right-4 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="truncate">{posToast}</span>
+        </div>
+      )}
+
+      {pendingCustomerOrders.length > 0 && (
+        <div className="no-print max-w-7xl w-full mx-auto px-4 pt-4">
+          <IncomingOrderBanner
+            pendingOrders={pendingCustomerOrders}
+            currency={currency}
+            onAcceptOrder={async (ord) => {
+              const res = await updateOrderStatus(
+                ord.firestoreId || ord.orderId,
+                'Preparing'
+              );
+              if (res && !res.ok) {
+                showNotice(res.error);
+              } else {
+                showNotice(`Order #${ord.orderId} accepted — Preparing`);
+              }
+            }}
+            onViewOrder={(ord) => setReceiptOrder(ord)}
+          />
         </div>
       )}
 
@@ -622,7 +708,11 @@ export function StaffPortal({ onNavigate }) {
                 {ticket.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setTicket([])}
+                    onClick={() => {
+                      setTicket([]);
+                      setDiscountValue('');
+                      setCashPaid('');
+                    }}
                     className="text-xs font-bold text-[#FF8A00] hover:underline cursor-pointer"
                   >
                     Clear
@@ -747,6 +837,73 @@ export function StaffPortal({ onNavigate }) {
                   </div>
                 </div>
 
+                {/* Counter Discount Control (Default Direct AED + % Toggle) */}
+                {ticket.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-[#B3B3BD] uppercase tracking-wider">
+                        Discount
+                      </span>
+                      <div className="flex items-center gap-1 bg-[#16161A] p-0.5 rounded-lg border border-[#2A2A32]">
+                        {['AED', '%'].map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              setDiscountMode(mode);
+                              setDiscountValue('');
+                            }}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold cursor-pointer ${
+                              discountMode === mode
+                                ? 'bg-[#FF6B00] text-white'
+                                : 'text-[#B3B3BD] hover:text-white'
+                            }`}
+                          >
+                            {mode}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder={discountMode === 'AED' ? '0.00 AED' : '0 %'}
+                        value={discountValue}
+                        onChange={(e) => setDiscountValue(e.target.value)}
+                        className="w-24 px-2.5 py-1.5 rounded-lg bg-[#16161A] border border-[#2A2A32] text-xs font-bold text-[#FF8A00] placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
+                      />
+                      <div className="flex flex-wrap items-center gap-1 flex-1 justify-end">
+                        {(discountMode === 'AED' ? [1, 2, 5, 10] : [5, 10, 15]).map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setDiscountValue(String(preset))}
+                            className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border cursor-pointer ${
+                              Number(discountValue) === preset
+                                ? 'bg-[#FF6B00]/20 border-[#FF6B00] text-[#FF8A00]'
+                                : 'bg-[#16161A] border-[#2A2A32] text-[#B3B3BD] hover:text-white'
+                            }`}
+                          >
+                            {discountMode === 'AED' ? `${preset} AED` : `${preset}%`}
+                          </button>
+                        ))}
+                        {discountValue !== '' && (
+                          <button
+                            type="button"
+                            onClick={() => setDiscountValue('')}
+                            className="px-2 py-1 rounded-lg text-[10px] font-bold bg-[#16161A] border border-[#2A2A32] text-[#B3B3BD] hover:text-white cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {paymentMethod === 'Cash' && ticket.length > 0 && (
                   <div className="flex items-center gap-2">
                     <input
@@ -758,9 +915,9 @@ export function StaffPortal({ onNavigate }) {
                       onChange={(e) => setCashPaid(e.target.value)}
                       className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87] focus:outline-none focus:border-[#FF6B00]"
                     />
-                    {toSafeNumber(cashPaid, 0) >= ticketTotal && (
+                    {toSafeNumber(cashPaid, 0) >= finalTotal && (
                       <span className="text-[11px] font-bold text-emerald-400 shrink-0">
-                        Bal: {roundCurrency(toSafeNumber(cashPaid, 0) - ticketTotal)} {currency}
+                        Bal: {roundCurrency(toSafeNumber(cashPaid, 0) - finalTotal).toFixed(2)} {currency}
                       </span>
                     )}
                   </div>
@@ -783,10 +940,29 @@ export function StaffPortal({ onNavigate }) {
                   </p>
                 )}
 
+                {discountAmount > 0 && (
+                  <div className="space-y-0.5 text-[11px]">
+                    <div className="flex items-center justify-between text-[#B3B3BD]">
+                      <span>Subtotal</span>
+                      <span>
+                        {itemsSubtotal.toFixed(2)} {currency}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-emerald-400 font-bold">
+                      <span>
+                        POS Discount {discountMode === '%' ? `(${discountValue}%)` : ''}
+                      </span>
+                      <span>
+                        -{discountAmount.toFixed(2)} {currency}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[#B3B3BD]">Total Amount</span>
                   <span className="text-xl font-extrabold text-[#FF8A00]">
-                    {ticketTotal} {currency}
+                    {finalTotal} {currency}
                   </span>
                 </div>
 

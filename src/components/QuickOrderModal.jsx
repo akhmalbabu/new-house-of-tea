@@ -57,6 +57,10 @@ export function QuickOrderModal({ payload, onClose }) {
   const configuredDeliveryFee = Math.max(0, roundCurrency(toSafeNumber(storeSettings.deliveryFee, 5)));
 
   const unitPrice = roundCurrency(variant ? toSafeNumber(variant.price, 0) : toSafeNumber(item.price, 0));
+  const rawOriginal = roundCurrency(
+    variant ? toSafeNumber(variant.originalPrice, unitPrice) : toSafeNumber(item.originalPrice, unitPrice)
+  );
+  const originalPrice = rawOriginal > unitPrice ? rawOriginal : unitPrice;
   const subtotal = roundCurrency(unitPrice * qty);
   const activeDeliveryFee = checkout.isDelivery ? configuredDeliveryFee : 0;
   const grandTotal = roundCurrency(subtotal + activeDeliveryFee);
@@ -74,6 +78,8 @@ export function QuickOrderModal({ payload, onClose }) {
       variantId: variant ? variant.id : 'default',
       variantLabel: variant ? variant.label : '',
       unitPrice,
+      price: unitPrice,
+      originalPrice,
       quantity: qty,
     };
 

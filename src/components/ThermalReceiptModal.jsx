@@ -50,6 +50,22 @@ export function ThermalReceiptModal({
   const subtotalAmount = roundCurrency(
     toSafeNumber(order.subtotal, Math.max(0, totalAmount - deliveryFee))
   );
+  const posDiscount = Math.max(
+    0,
+    Number((subtotalAmount + deliveryFee - totalAmount).toFixed(2))
+  );
+  const offerSavings = roundCurrency(
+    (order.items || []).reduce((sum, it) => {
+      const qty = Math.max(1, Math.round(toSafeNumber(it.quantity, 1)));
+      const offerPrice = roundCurrency(toSafeNumber(it.price ?? it.unitPrice, 0));
+      const origPrice = roundCurrency(toSafeNumber(it.originalPrice, offerPrice));
+      return sum + (origPrice > offerPrice ? (origPrice - offerPrice) * qty : 0);
+    }, 0)
+  );
+  const totalSaved = Number((offerSavings + posDiscount).toFixed(2));
+  const displayNotes = String(order.notes || '')
+    .replace(/\s*\[POS Discount:\s*-[\d.]+\s*AED\]/gi, '')
+    .trim();
 
   const paymentLabel = String(order.paymentMethod || 'Cash').toUpperCase();
   const cashPaidNum = toSafeNumber(order.cashPaid, 0);
@@ -166,8 +182,11 @@ export function ThermalReceiptModal({
             <tbody>
               {(order.items || []).map((it, idx) => {
                 const qty = Math.max(1, roundCurrency(toSafeNumber(it.quantity, 1)));
-                const unit = roundCurrency(toSafeNumber(it.unitPrice, 0));
-                const lineTotal = roundCurrency(unit * qty);
+                const offerPrice = roundCurrency(toSafeNumber(it.price ?? it.unitPrice, 0));
+                const origPrice = roundCurrency(toSafeNumber(it.originalPrice, offerPrice));
+                const hasOffer = origPrice > offerPrice;
+                const itemSaveTotal = hasOffer ? roundCurrency((origPrice - offerPrice) * qty) : 0;
+                const lineTotal = roundCurrency(offerPrice * qty);
                 return (
                   <tr key={idx} className="align-top text-[11.5px] font-normal uppercase">
                     <td className="py-1 pr-1 text-left tabular-nums">{qty}</td>
@@ -178,6 +197,12 @@ export function ThermalReceiptModal({
                       {it.variantLabel && (
                         <span className="block text-[10px] normal-case">
                           {it.variantLabel}
+                        </span>
+                      )}
+                      {hasOffer && (
+                        <span className="block text-[9.5px] normal-case">
+                          Reg: {origPrice.toFixed(2)} | Offer: {offerPrice.toFixed(2)} (Save{' '}
+                          {itemSaveTotal.toFixed(2)})
                         </span>
                       )}
                     </td>
@@ -192,22 +217,35 @@ export function ThermalReceiptModal({
 
           {/* Totals Block */}
           <div className="border-t border-dashed border-black pt-1.5 space-y-1">
-            {deliveryFee > 0 && (
+            {(offerSavings > 0 || posDiscount > 0 || deliveryFee > 0) && (
               <>
                 <div className="flex justify-between text-[11px]">
                   <span>Subtotal</span>
                   <span className="tabular-nums">{subtotalAmount.toFixed(2)}</span>
                 </div>
-                <div className="flex justify-between text-[11px]">
-                  <span>Delivery Fee</span>
-                  <span className="tabular-nums">{deliveryFee.toFixed(2)}</span>
-                </div>
+                {posDiscount > 0 && (
+                  <div className="flex justify-between text-[11px]">
+                    <span>POS Discount</span>
+                    <span className="tabular-nums">-{posDiscount.toFixed(2)}</span>
+                  </div>
+                )}
+                {deliveryFee > 0 && (
+                  <div className="flex justify-between text-[11px]">
+                    <span>Delivery Fee</span>
+                    <span className="tabular-nums">{deliveryFee.toFixed(2)}</span>
+                  </div>
+                )}
               </>
             )}
             <div className="flex justify-between items-baseline text-[16px] font-black pb-1 border-b-[3px] border-double border-black">
               <span>TOTAL</span>
               <span className="tabular-nums">{totalAmount.toFixed(2)}</span>
             </div>
+            {totalSaved > 0 && (
+              <div className="mt-1.5 py-1 px-2 border border-dashed border-black text-center text-[12px] font-black tracking-wide">
+                YOU SAVED : {totalSaved.toFixed(2)} AED
+              </div>
+            )}
           </div>
 
           {/* Aligned Settlement Block */}
@@ -238,9 +276,9 @@ export function ThermalReceiptModal({
             )}
           </div>
 
-          {order.notes && (
+          {displayNotes && (
             <p className="text-[10px] border-b border-dashed border-black pb-1.5">
-              <span className="font-bold">Notes:</span> {order.notes}
+              <span className="font-bold">Notes:</span> {displayNotes}
             </p>
           )}
 

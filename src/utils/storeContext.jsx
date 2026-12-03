@@ -33,7 +33,12 @@ import {
 const STORAGE_NAMESPACE = 'nhot_prod_v1';
 const CART_STORAGE_KEY = `${STORAGE_NAMESPACE}_cart`;
 const CUSTOMER_DETAILS_KEY = 'nhot_customer_details';
-const PRESERVED_STORAGE_KEYS = new Set([CART_STORAGE_KEY, CUSTOMER_DETAILS_KEY]);
+const SOUND_PREF_KEY = 'nhot_pos_sound_enabled';
+const PRESERVED_STORAGE_KEYS = new Set([
+  CART_STORAGE_KEY,
+  CUSTOMER_DETAILS_KEY,
+  SOUND_PREF_KEY,
+]);
 const LEGACY_STORAGE_KEYS = new Set([
   'menuItems',
   'menu',
@@ -148,17 +153,24 @@ function describeFirebaseError(error) {
 }
 
 function cloudSafeOrder(order) {
-  const safeItems = (order.items || []).map((entry) => ({
-    cartKey: String(entry.cartKey || `${entry.itemId || 'item'}::${entry.variantId || 'default'}`),
-    itemId: String(entry.itemId || ''),
-    itemNumber: String(entry.itemNumber || ''),
-    nameEn: String(entry.nameEn || ''),
-    nameAr: String(entry.nameAr || ''),
-    variantId: String(entry.variantId || 'default'),
-    variantLabel: String(entry.variantLabel || ''),
-    unitPrice: Number(roundCurrency(toSafeNumber(entry.unitPrice, 0))),
-    quantity: Math.max(1, Math.round(toSafeNumber(entry.quantity, 1))),
-  }));
+  const safeItems = (order.items || []).map((entry) => {
+    const dealPrice = Number(roundCurrency(toSafeNumber(entry.unitPrice ?? entry.price, 0)));
+    const rawOriginal = Number(roundCurrency(toSafeNumber(entry.originalPrice, dealPrice)));
+    const originalPrice = rawOriginal > dealPrice ? rawOriginal : dealPrice;
+    return {
+      cartKey: String(entry.cartKey || `${entry.itemId || 'item'}::${entry.variantId || 'default'}`),
+      itemId: String(entry.itemId || ''),
+      itemNumber: String(entry.itemNumber || ''),
+      nameEn: String(entry.nameEn || ''),
+      nameAr: String(entry.nameAr || ''),
+      variantId: String(entry.variantId || 'default'),
+      variantLabel: String(entry.variantLabel || ''),
+      unitPrice: dealPrice,
+      price: dealPrice,
+      originalPrice,
+      quantity: Math.max(1, Math.round(toSafeNumber(entry.quantity, 1))),
+    };
+  });
 
   const source = order.source === 'staff' ? 'staff' : 'customer';
   const safe = {
@@ -204,6 +216,7 @@ export function StoreProvider({ children }) {
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [currentStaff, setCurrentStaff] = useState(null);
   const [isAuthReady, setIsAuthReady] = useState(!isFirebaseConfigured);
+  const [isOrdersReady, setIsOrdersReady] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [cloudError, setCloudError] = useState(() => (isFirebaseConfigured ? '' : firebaseConfigError));
 
@@ -402,8 +415,10 @@ export function StoreProvider({ children }) {
   useEffect(() => {
     if ((!isAdminLoggedIn && !currentStaff?.id) || !db) {
       setOrders([]);
+      setIsOrdersReady(false);
       return undefined;
     }
+    setIsOrdersReady(false);
     return onSnapshot(
       collection(db, 'orders'),
       (snapshot) => {
@@ -411,8 +426,12 @@ export function StoreProvider({ children }) {
           .map((item) => ({ firestoreId: item.id, ...item.data() }))
           .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
         setOrders(nextOrders);
+        setIsOrdersReady(true);
       },
-      reportCloudError
+      (error) => {
+        setIsOrdersReady(true);
+        reportCloudError(error);
+      }
     );
   }, [isAdminLoggedIn, currentStaff?.id, reportCloudError]);
 
@@ -421,6 +440,10 @@ export function StoreProvider({ children }) {
     const variantId = variant ? variant.id : 'default';
     const variantLabel = variant ? variant.label : '';
     const unitPrice = roundCurrency(variant ? toSafeNumber(variant.price, 0) : toSafeNumber(item.price, 0));
+    const rawOriginal = roundCurrency(
+      variant ? toSafeNumber(variant.originalPrice, unitPrice) : toSafeNumber(item.originalPrice, unitPrice)
+    );
+    const originalPrice = rawOriginal > unitPrice ? rawOriginal : unitPrice;
     const qtyToAdd = Math.max(1, Math.round(toSafeNumber(quantity, 1)));
     const cartKey = `${item.id}::${variantId}`;
     setCart((previous) => {
@@ -442,6 +465,8 @@ export function StoreProvider({ children }) {
           variantId,
           variantLabel,
           unitPrice,
+          price: unitPrice,
+          originalPrice,
           quantity: qtyToAdd,
         },
       ];
@@ -864,6 +889,7 @@ export function StoreProvider({ children }) {
     loginStaff,
     logoutStaff,
     isAuthReady,
+    isOrdersReady,
     isLoading,
     cloudError,
   };

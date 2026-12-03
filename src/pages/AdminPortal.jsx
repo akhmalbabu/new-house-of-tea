@@ -25,6 +25,8 @@ import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { MenuImage } from '../components/MenuImage';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
+import { IncomingOrderBanner } from '../components/IncomingOrderBanner';
+import { useIncomingOrderAlert } from '../utils/useIncomingOrderAlert';
 import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
 
@@ -71,6 +73,7 @@ export function AdminPortal({ onNavigate }) {
     loginAdmin,
     logoutAdmin,
     isAuthReady,
+    isOrdersReady,
     isLoading,
     cloudError,
   } = useStore();
@@ -126,6 +129,14 @@ export function AdminPortal({ onNavigate }) {
   const [settingsDraft, setSettingsDraft] = useState(storeSettings);
   const [receiptOrder, setReceiptOrder] = useState(null);
   const toastTimerRef = useRef(null);
+
+  const { soundEnabled, toggleSound, testSound, pendingCustomerOrders } =
+    useIncomingOrderAlert({
+      orders,
+      isOrdersReady,
+      isActive: isAdminLoggedIn,
+      currency,
+    });
 
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
@@ -460,7 +471,28 @@ export function AdminPortal({ onNavigate }) {
             />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleSound}
+              className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer transition-colors ${
+                soundEnabled
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                  : 'bg-[#0B0B0D] border-[#2A2A32] text-[#B3B3BD]'
+              }`}
+            >
+              {soundEnabled ? '🔔 Sound ON' : '🔕 Muted'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                testSound();
+                notify('Order alert chime tested');
+              }}
+              className="px-2.5 py-1.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00] text-xs font-bold text-[#FF8A00] cursor-pointer"
+            >
+              Test Bell
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('/staff')}
@@ -533,6 +565,22 @@ export function AdminPortal({ onNavigate }) {
       )}
 
       <main className="no-print max-w-6xl mx-auto p-4 space-y-4">
+        <IncomingOrderBanner
+          pendingOrders={pendingCustomerOrders}
+          currency={currency}
+          onAcceptOrder={async (ord) => {
+            const res = await updateOrderStatus(
+              ord.firestoreId || ord.orderId,
+              'Preparing'
+            );
+            if (res && !res.ok) {
+              notify(res.error);
+            } else {
+              notify(`Order #${ord.orderId} accepted — Preparing`);
+            }
+          }}
+          onViewOrder={(ord) => setReceiptOrder(ord)}
+        />
         {/* ================= TAB 1: MENU EDITOR ================= */}
         {activeTab === 'menu' && (
           <div className="space-y-4">
