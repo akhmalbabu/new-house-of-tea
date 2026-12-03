@@ -1,16 +1,119 @@
-import React, { useState } from 'react';
-import { MapPin, Store, AlertCircle, MessageCircle } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef, useId } from 'react';
+import { MapPin, Store, AlertCircle, MessageCircle, CheckCircle2 } from 'lucide-react';
 import { roundCurrency, toSafeNumber } from '../utils/pricing';
 
+const CUSTOMER_DETAILS_KEY = 'nhot_customer_details';
+const DETAILS_SYNC_EVENT = 'nhot-customer-details-updated';
+
+function readSavedCustomerDetails(defaultOrderType = 'Delivery') {
+  const empty = {
+    customerName: '',
+    customerPhone: '',
+    orderType: defaultOrderType,
+    address: '',
+    landmark: '',
+    hasSaved: false,
+  };
+  try {
+    const raw = localStorage.getItem(CUSTOMER_DETAILS_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return empty;
+    const customerName = String(parsed.customerName || '');
+    const customerPhone = String(parsed.customerPhone || '');
+    const orderType =
+      parsed.orderType === 'Pickup' || parsed.orderType === 'Delivery'
+        ? parsed.orderType
+        : defaultOrderType;
+    const address = String(parsed.address || '');
+    const landmark = String(parsed.landmark || '');
+    const hasSaved = Boolean(
+      customerName.trim() || customerPhone.trim() || address.trim() || landmark.trim()
+    );
+    return { customerName, customerPhone, orderType, address, landmark, hasSaved };
+  } catch {
+    return empty;
+  }
+}
+
+function writeSavedCustomerDetails(details, sourceId = '') {
+  try {
+    const payload = {
+      customerName: String(details.customerName || ''),
+      customerPhone: String(details.customerPhone || ''),
+      orderType: details.orderType === 'Pickup' ? 'Pickup' : 'Delivery',
+      address: String(details.address || ''),
+      landmark: String(details.landmark || ''),
+    };
+    const hasContent = Boolean(
+      payload.customerName.trim() ||
+        payload.customerPhone.trim() ||
+        payload.address.trim() ||
+        payload.landmark.trim()
+    );
+    if (!hasContent) {
+      localStorage.removeItem(CUSTOMER_DETAILS_KEY);
+    } else {
+      localStorage.setItem(CUSTOMER_DETAILS_KEY, JSON.stringify(payload));
+    }
+    window.dispatchEvent(new CustomEvent(DETAILS_SYNC_EVENT, { detail: sourceId }));
+    return hasContent;
+  } catch {
+    return false;
+  }
+}
+
 export function useCheckoutState(defaultOrderType = 'Delivery') {
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [orderType, setOrderType] = useState(defaultOrderType);
-  const [address, setAddress] = useState('');
-  const [landmark, setLandmark] = useState('');
+  const instanceId = useId();
+  const initialRef = useRef(null);
+  if (!initialRef.current) {
+    initialRef.current = readSavedCustomerDetails(defaultOrderType);
+  }
+
+  const [customerName, setCustomerName] = useState(initialRef.current.customerName);
+  const [customerPhone, setCustomerPhone] = useState(initialRef.current.customerPhone);
+  const [orderType, setOrderType] = useState(initialRef.current.orderType);
+  const [address, setAddress] = useState(initialRef.current.address);
+  const [landmark, setLandmark] = useState(initialRef.current.landmark);
+  const [hasSavedDetails, setHasSavedDetails] = useState(initialRef.current.hasSaved);
   const [notes, setNotes] = useState('');
   const [touched, setTouched] = useState({});
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
+  const skipNextWriteRef = useRef(false);
+
+  useEffect(() => {
+    const handleSync = (event) => {
+      if (event?.detail === instanceId) return;
+      const latest = readSavedCustomerDetails(defaultOrderType);
+      skipNextWriteRef.current = true;
+      setCustomerName(latest.customerName);
+      setCustomerPhone(latest.customerPhone);
+      setOrderType(latest.orderType);
+      setAddress(latest.address);
+      setLandmark(latest.landmark);
+      setHasSavedDetails(latest.hasSaved);
+    };
+    window.addEventListener(DETAILS_SYNC_EVENT, handleSync);
+    return () => window.removeEventListener(DETAILS_SYNC_EVENT, handleSync);
+  }, [defaultOrderType, instanceId]);
+
+  useEffect(() => {
+    if (skipNextWriteRef.current) {
+      skipNextWriteRef.current = false;
+      return;
+    }
+    const saved = writeSavedCustomerDetails(
+      {
+        customerName,
+        customerPhone,
+        orderType,
+        address,
+        landmark,
+      },
+      instanceId
+    );
+    setHasSavedDetails(saved);
+  }, [customerName, customerPhone, orderType, address, landmark, instanceId]);
 
   const isDelivery = orderType === 'Delivery';
 
@@ -22,14 +125,46 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
 
   const isValid = !errors.customerName && !errors.customerPhone && !errors.address;
 
-  const markTouched = (field) => {
+  const markTouched = useCallback((field) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
-  };
+  }, []);
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setTouched({});
     setAttemptedSubmit(false);
-  };
+  }, []);
+
+  const saveDetails = useCallback(() => {
+    const saved = writeSavedCustomerDetails(
+      {
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim(),
+        orderType,
+        address: address.trim(),
+        landmark: landmark.trim(),
+      },
+      instanceId
+    );
+    setHasSavedDetails(saved);
+  }, [customerName, customerPhone, orderType, address, landmark, instanceId]);
+
+  const clearSavedDetails = useCallback(() => {
+    try {
+      localStorage.removeItem(CUSTOMER_DETAILS_KEY);
+    } catch {
+      // Ignore storage access errors.
+    }
+    skipNextWriteRef.current = true;
+    setCustomerName('');
+    setCustomerPhone('');
+    setOrderType(defaultOrderType);
+    setAddress('');
+    setLandmark('');
+    setHasSavedDetails(false);
+    setTouched({});
+    setAttemptedSubmit(false);
+    window.dispatchEvent(new CustomEvent(DETAILS_SYNC_EVENT, { detail: instanceId }));
+  }, [defaultOrderType, instanceId]);
 
   return {
     customerName,
@@ -51,6 +186,9 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
     errors,
     isValid,
     isDelivery,
+    hasSavedDetails,
+    saveDetails,
+    clearSavedDetails,
     resetForm,
   };
 }
@@ -86,6 +224,8 @@ export function OrderCheckoutForm({
     errors,
     isValid,
     isDelivery,
+    hasSavedDetails,
+    clearSavedDetails,
   } = checkout;
 
   const parsedDeliveryFee = Math.max(0, toSafeNumber(configuredDeliveryFee, 5));
@@ -122,6 +262,22 @@ export function OrderCheckoutForm({
           </span>
           <span className="text-[11px] font-bold text-[#FF8A00]">* Required fields</span>
         </div>
+
+        {hasSavedDetails && (
+          <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px]">
+            <span className="text-emerald-400 font-bold flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              Saved on this device
+            </span>
+            <button
+              type="button"
+              onClick={clearSavedDetails}
+              className="text-[#B3B3BD] hover:text-white underline font-bold cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2 p-1 bg-[#0B0B0D] rounded-2xl border border-[#2A2A32]">
           {[

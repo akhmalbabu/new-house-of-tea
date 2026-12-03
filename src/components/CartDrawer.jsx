@@ -16,7 +16,6 @@ import {
   buildWhatsAppOrderText,
   buildWhatsAppUrl,
   formatItemNumber,
-  formatOrderTimestamp,
   generateOrderId,
 } from '../utils/whatsapp';
 import { OrderCheckoutForm, useCheckoutState } from './OrderCheckoutForm';
@@ -40,8 +39,15 @@ export function CartDrawer({ isOpen, onClose }) {
   const [copied, setCopied] = useState(false);
   const [syncWarning, setSyncWarning] = useState('');
   const copyTimerRef = useRef(null);
+  const isMountedRef = useRef(true);
 
-  useEffect(() => () => clearTimeout(copyTimerRef.current), []);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -51,11 +57,11 @@ export function CartDrawer({ isOpen, onClose }) {
   const activeDeliveryFee = checkout.isDelivery ? configuredDeliveryFee : 0;
   const grandTotal = roundCurrency(cartTotal + activeDeliveryFee);
 
-  const handleOrderOnWhatsApp = async (details) => {
+  const handleOrderOnWhatsApp = (details) => {
     if (cart.length === 0) return;
 
     const orderId = generateOrderId();
-    const timestamp = formatOrderTimestamp();
+    const isoNow = new Date().toISOString();
 
     const message = buildWhatsAppOrderText({
       orderId,
@@ -79,32 +85,46 @@ export function CartDrawer({ isOpen, onClose }) {
     });
 
     const whatsappUrl = buildWhatsAppUrl(storeSettings.whatsappNumber, message);
+    checkout.saveDetails();
 
-    const saveResult = await addOrder({
+    // Launch WhatsApp synchronously inside the tap gesture to avoid mobile browser async delays.
+    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+
+    const orderPayload = {
       orderId,
-      createdAt: new Date().toISOString(),
-      timestamp,
       source: 'customer',
+      status: 'Pending',
+      createdAt: isoNow,
+      timestamp: isoNow,
       customerName: details.customerName,
       customerPhone: details.customerPhone,
       orderType: details.orderType,
       address: details.address,
       landmark: details.landmark,
       notes: details.notes,
-      items: cart.map((c) => ({ ...c })),
-      subtotal: details.subtotal,
-      deliveryFee: details.deliveryFee,
-      total: details.total,
       paymentMethod: 'WhatsApp / Cash on Delivery',
-      status: 'Pending',
-    });
+      items: cart.map((c) => ({ ...c })),
+      subtotal: Number(details.subtotal),
+      deliveryFee: Number(details.deliveryFee),
+      total: Number(details.total),
+    };
 
-    setSyncWarning(saveResult && !saveResult.ok ? saveResult.error || 'Could not sync order to cloud.' : '');
+    setSyncWarning('');
     setPlacedOrder({ orderId, message, whatsappUrl, total: details.total });
     clearCart();
     checkout.resetForm();
 
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+    addOrder(orderPayload)
+      .then((saveResult) => {
+        if (isMountedRef.current && saveResult && !saveResult.ok) {
+          setSyncWarning(saveResult.error || 'Could not sync order to cloud.');
+        }
+      })
+      .catch((error) => {
+        if (isMountedRef.current) {
+          setSyncWarning(error?.message || 'Could not sync order to cloud.');
+        }
+      });
   };
 
   const handleCopy = async () => {

@@ -32,6 +32,8 @@ import {
 
 const STORAGE_NAMESPACE = 'nhot_prod_v1';
 const CART_STORAGE_KEY = `${STORAGE_NAMESPACE}_cart`;
+const CUSTOMER_DETAILS_KEY = 'nhot_customer_details';
+const PRESERVED_STORAGE_KEYS = new Set([CART_STORAGE_KEY, CUSTOMER_DETAILS_KEY]);
 const LEGACY_STORAGE_KEYS = new Set([
   'menuItems',
   'menu',
@@ -87,7 +89,7 @@ function clearLegacyStorage() {
       const key = localStorage.key(i);
       if (
         key &&
-        key !== CART_STORAGE_KEY &&
+        !PRESERVED_STORAGE_KEYS.has(key) &&
         (key.startsWith('nhot_') || LEGACY_STORAGE_KEYS.has(key))
       ) {
         keysToRemove.push(key);
