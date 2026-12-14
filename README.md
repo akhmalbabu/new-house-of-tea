@@ -9,12 +9,12 @@
   <img src="https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS">
   <img src="https://img.shields.io/badge/Firebase-Firestore%20%26%20Auth-FFCA28?logo=firebase&logoColor=20232A" alt="Firebase">
   <img src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white" alt="Cloudflare">
-  <img src="https://img.shields.io/badge/PWA-Installability%20pending-5A0FC8?logo=pwa&logoColor=white" alt="PWA">
+  <img src="https://img.shields.io/badge/PWA-Installable-5A0FC8?logo=pwa&logoColor=white" alt="PWA">
 </div>
 
 ## Overview & key features
 
-New House of Tea Cafeteria is a bilingual digital storefront and real-time ordering system. Customers browse an English and Arabic menu, select available product variants, and prepare itemized WhatsApp orders. Firebase powers live data synchronization and authenticated operations.
+New House of Tea Cafeteria is a bilingual digital storefront and real-time ordering system for a cafeteria in Ras Al Khaimah, UAE.
 
 | Feature | Description |
 | --- | --- |
@@ -22,14 +22,14 @@ New House of Tea Cafeteria is a bilingual digital storefront and real-time order
 | Live menu and order sync | Firebase Firestore `onSnapshot` synchronization for menu, pricing, availability, store settings, and orders across connected devices. |
 | Role-based operations | Firebase-authenticated management and live order tracking through `Pending` → `Preparing` → `Ready` → `Completed`. |
 | WhatsApp checkout | Generates itemized customer orders for `056-319 3914` / `07-235 9914`. |
-| PWA | Mobile-first experience. The current repository does not include a web app manifest or service-worker registration, so browser installation is not yet configured. |
+| Installable PWA | Mobile-first web app with a manifest and service worker for Home Screen installation on supported Android and iOS browsers. |
 
 ## Cloud architecture
 
 ```text
 +----------------------------------+
 | GitHub                           |
-| akhmalbabu/new-house-of-tea       |
+| akhmalbabu/new-house-of-tea      |
 | Source control and CI/CD         |
 +----------------+-----------------+
                  |
@@ -37,7 +37,7 @@ New House of Tea Cafeteria is a bilingual digital storefront and real-time order
 +----------------+-----------------+       +------------------------------+
 | Cloudflare Workers / Pages       |------>| Google Firebase              |
 | menu.newhouseoftea.workers.dev   |       | Firestore (live sync) & Auth |
-| Global edge hosting and CDN     |       +------------------------------+
+| Global edge hosting and CDN      |       +------------------------------+
 +----------------------------------+
 ```
 
@@ -63,10 +63,14 @@ GitHub is connected to the Cloudflare deployment pipeline. The Vite production b
 ├── index.html
 ├── package.json
 ├── vite.config.js
-├── firestore.rules
 ├── public/
 │   ├── _headers
 │   ├── _redirects
+│   ├── manifest.webmanifest
+│   ├── sw.js
+│   ├── apple-touch-icon.png
+│   ├── icon-192.png
+│   ├── icon-512.png
 │   └── images/                 # 01.webp through 51.webp
 └── src/
     ├── App.jsx
@@ -76,7 +80,7 @@ GitHub is connected to the Cloudflare deployment pipeline. The Vite production b
     ├── components/             # Menu, cart, checkout, and storefront UI
     ├── data/                   # Initial menu and store data
     ├── pages/                  # Customer and role-based operations
-    └── utils/                  # Pricing, store state, and WhatsApp helpers
+    └── utils/                  # Pricing, store state, PWA, and WhatsApp helpers
 ```
 
 ## Local development & store details
@@ -95,7 +99,7 @@ npm install
 npm run dev
 ```
 
-The Firebase web app configuration is in `src/firebase.js`. For a different Firebase project, use its web app configuration there. This client-side configuration is not a service-account credential; never put service-account private keys or other private credentials in browser code. Publish and maintain `firestore.rules` in the Firebase Console to protect database access.
+The Firebase web app configuration is in `src/firebase.js`. For a different Firebase project, use its web app configuration there. This client-side configuration is not a service-account credential; never put service-account private keys or other private credentials in browser code.
 
 Build and preview the production bundle:
 

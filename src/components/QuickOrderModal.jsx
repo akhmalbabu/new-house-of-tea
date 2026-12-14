@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Minus,
@@ -8,6 +8,7 @@ import {
   Copy,
   Check,
   ExternalLink,
+  Receipt,
 } from 'lucide-react';
 import { useStore } from '../utils/storeContext';
 import {
@@ -15,25 +16,36 @@ import {
   buildWhatsAppUrl,
   formatItemNumber,
   formatOrderTimestamp,
-  generateOrderId,
+  launchWhatsAppSync,
 } from '../utils/whatsapp';
+import { saveCustomerOrderToHistory } from '../utils/customerOrderHistory';
 import { OrderCheckoutForm, useCheckoutState } from './OrderCheckoutForm';
 import { MenuImage } from './MenuImage';
 import { roundCurrency, toSafeNumber } from '../utils/pricing';
 
-export function QuickOrderModal({ payload, onClose }) {
+export function QuickOrderModal({ payload, onClose, onOpenOrders }) {
   const { storeSettings, addOrder } = useStore();
   const checkout = useCheckoutState('Delivery');
 
   const [qty, setQty] = useState(1);
-  const [placedOrder, setPlacedOrder] = useState(null);
+  const [confirmedOrder, setConfirmedOrder] = useState(null);
   const [copied, setCopied] = useState(false);
   const [syncWarning, setSyncWarning] = useState('');
+  const copyTimerRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (payload) {
       setQty(payload.quantity || 1);
-      setPlacedOrder(null);
+      setConfirmedOrder(null);
       setSyncWarning('');
       checkout.resetForm();
     }
@@ -48,28 +60,56 @@ export function QuickOrderModal({ payload, onClose }) {
   const configuredDeliveryFee = Math.max(0, roundCurrency(toSafeNumber(storeSettings.deliveryFee, 5)));
 
   const unitPrice = roundCurrency(variant ? toSafeNumber(variant.price, 0) : toSafeNumber(item.price, 0));
+  const rawOriginal = roundCurrency(
+    variant ? toSafeNumber(variant.originalPrice, unitPrice) : toSafeNumber(item.originalPrice, unitPrice)
+  );
+  const originalPrice = rawOriginal > unitPrice ? rawOriginal : unitPrice;
   const subtotal = roundCurrency(unitPrice * qty);
   const activeDeliveryFee = checkout.isDelivery ? configuredDeliveryFee : 0;
   const grandTotal = roundCurrency(subtotal + activeDeliveryFee);
   const itemNum = formatItemNumber(item);
 
-  const handlePlaceOrder = async (details) => {
-    const orderId = generateOrderId();
-    const timestamp = formatOrderTimestamp();
+  const handlePlaceOrder = (details) => {
+    const orderId = `ORD-${Date.now().toString().slice(-6)}`;
+    const isoNow = new Date().toISOString();
+    const cleanOrderType = details.orderType === 'Pickup' ? 'Takeaway' : details.orderType;
+    const variantStr = variant ? String(variant.label || '') : '';
 
     const orderItem = {
       itemId: item.id,
       itemNumber: itemNum,
       nameEn: item.nameEn,
-      nameAr: item.nameAr,
-      image: item.image,
+      nameAr: item.nameAr || '',
       variantId: variant ? variant.id : 'default',
-      variantLabel: variant ? variant.label : '',
-      unitPrice,
+      variant: variantStr,
+      variantLabel: variantStr,
+      qty,
       quantity: qty,
+      price: unitPrice,
+      unitPrice,
+      originalPrice,
     };
 
-    const message = buildWhatsAppOrderText({
+    const customerOrderPayload = {
+      orderId,
+      source: 'customer',
+      createdAt: isoNow,
+      timestamp: isoNow,
+      customerName: details.customerName?.trim() || 'Customer',
+      customerPhone: details.customerPhone?.trim() || '',
+      orderType: cleanOrderType,
+      address: details.address || '',
+      landmark: details.landmark || '',
+      notes: details.notes || '',
+      paymentMethod: 'Cash on Delivery',
+      items: [orderItem],
+      subtotal: Number(details.subtotal),
+      deliveryFee: Number(details.deliveryFee || 0),
+      total: Number(details.total),
+      status: 'Pending',
+    };
+
+    const whatsappText = buildWhatsAppOrderText({
       orderId,
       storeName: storeSettings.nameEn,
       storeNameAr: storeSettings.nameAr,
@@ -77,53 +117,62 @@ export function QuickOrderModal({ payload, onClose }) {
       storeLandline: storeSettings.landline,
       storeAddress: storeSettings.address,
       storeInstagram: storeSettings.instagram,
-      customerName: details.customerName,
-      customerPhone: details.customerPhone,
-      orderType: details.orderType,
-      address: details.address,
-      landmark: details.landmark,
-      notes: details.notes,
+      customerName: customerOrderPayload.customerName,
+      customerPhone: customerOrderPayload.customerPhone,
+      orderType: cleanOrderType,
+      address: customerOrderPayload.address,
+      landmark: customerOrderPayload.landmark,
+      notes: customerOrderPayload.notes,
       items: [orderItem],
-      subtotal: details.subtotal,
-      deliveryFee: details.deliveryFee,
-      total: details.total,
+      subtotal: customerOrderPayload.subtotal,
+      deliveryFee: customerOrderPayload.deliveryFee,
+      total: customerOrderPayload.total,
       currency,
     });
 
-    const whatsappUrl = buildWhatsAppUrl(storeSettings.whatsappNumber, message);
+    const waUrl = buildWhatsAppUrl(storeSettings.whatsappNumber, whatsappText);
 
-    const saveResult = await addOrder({
+    // 1. Persist customer details & bill history synchronously on device.
+    checkout.saveDetails();
+    saveCustomerOrderToHistory(customerOrderPayload);
+
+    // 2. Switch UI to Order Complete immediately.
+    setSyncWarning('');
+    setConfirmedOrder({
       orderId,
-      createdAt: new Date().toISOString(),
-      timestamp,
-      source: 'customer',
-      customerName: details.customerName,
-      customerPhone: details.customerPhone,
-      orderType: details.orderType,
-      address: details.address,
-      landmark: details.landmark,
-      notes: details.notes,
-      items: [orderItem],
-      subtotal: details.subtotal,
-      deliveryFee: details.deliveryFee,
-      total: details.total,
-      paymentMethod: 'WhatsApp / Cash on Delivery',
-      status: 'Pending',
+      bill: customerOrderPayload,
+      message: whatsappText,
+      waUrl,
+      total: customerOrderPayload.total,
     });
+    checkout.resetForm();
 
-    setSyncWarning(saveResult && !saveResult.ok ? saveResult.error || 'Could not sync order to cloud.' : '');
-    setPlacedOrder({ orderId, message, whatsappUrl, total: details.total });
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+    // 3. Fire non-blocking Firestore save in background (1-retry inside addOrder).
+    addOrder(customerOrderPayload)
+      .then((saveResult) => {
+        if (isMountedRef.current && saveResult && !saveResult.ok) {
+          setSyncWarning(saveResult.error || 'Could not sync order to cloud.');
+        }
+      })
+      .catch((error) => {
+        if (isMountedRef.current) {
+          setSyncWarning(error?.message || 'Could not sync order to cloud.');
+        }
+      });
+
+    // 4. Launch WhatsApp synchronously in the exact same click tick (0ms).
+    launchWhatsAppSync(waUrl);
   };
 
   const handleCopy = async () => {
-    if (!placedOrder?.message) return;
+    if (!confirmedOrder?.message) return;
     try {
-      await navigator.clipboard.writeText(placedOrder.message);
+      await navigator.clipboard.writeText(confirmedOrder.message);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
-      // ignore clipboard errors
+      // Ignore clipboard restrictions.
     }
   };
 
@@ -136,15 +185,14 @@ export function QuickOrderModal({ payload, onClose }) {
         className="w-full max-w-[540px] bg-[#0B0B0D] border border-[#2A2A32] text-white rounded-t-[24px] sm:rounded-[24px] shadow-2xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
         <div className="bg-[#16161A] px-5 py-4 border-b border-[#2A2A32] flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-base font-extrabold text-white">
-              {placedOrder ? 'WhatsApp Order Ready!' : 'Quick Order & Delivery Details'}
+              {confirmedOrder ? 'Order Complete' : 'Quick Order & Delivery Details'}
             </h2>
             <p className="text-xs text-[#B3B3BD]">
-              {placedOrder
-                ? `Order #${placedOrder.orderId}`
+              {confirmedOrder
+                ? `Bill #${confirmedOrder.orderId}`
                 : `[${itemNum}] ${item.nameEn}${variant?.label ? ` (${variant.label})` : ''}`}
             </p>
           </div>
@@ -158,31 +206,77 @@ export function QuickOrderModal({ payload, onClose }) {
           </button>
         </div>
 
-        {/* Scroll Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-          {placedOrder ? (
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 pb-[max(env(safe-area-inset-bottom),16px)] space-y-4">
+          {confirmedOrder ? (
             <div className="space-y-4">
               <div className="app-card p-5 text-center space-y-2">
                 <div className="w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
                   <CheckCircle2 className="w-8 h-8" />
                 </div>
                 <h3 className="text-lg font-extrabold text-white">
-                  WhatsApp Order Generated!
+                  Order Complete!
                 </h3>
                 <p className="text-xs text-[#B3B3BD]">
-                  Order <span className="font-bold text-[#FF8A00]">#{placedOrder.orderId}</span> ({placedOrder.total} {currency}) has been saved and prepared for +{storeSettings.whatsappNumber}.
+                  Order <span className="font-bold text-[#FF8A00]">#{confirmedOrder.orderId}</span> ({confirmedOrder.total} {currency}) is saved to your device Orders tab and sent to the kitchen.
                 </p>
                 {syncWarning && (
                   <p className="text-[11px] font-bold text-[#FF8A00] bg-[#E4002B]/15 border border-[#E4002B]/30 px-3 py-1.5 rounded-xl">
-                    Cloud notice: {syncWarning} You can still send your order directly on WhatsApp below.
+                    Cloud notice: {syncWarning} Tap Open WhatsApp Message below to send directly.
                   </p>
                 )}
+              </div>
+
+              {/* Digital Bill Summary */}
+              <div className="app-card p-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between border-b border-[#2A2A32] pb-2">
+                  <span className="font-extrabold uppercase tracking-wider text-[#B3B3BD] flex items-center gap-1.5">
+                    <Receipt className="w-3.5 h-3.5 text-[#FF8A00]" />
+                    Digital Bill
+                  </span>
+                  <span className="text-[11px] text-[#B3B3BD]">
+                    {formatOrderTimestamp(confirmedOrder.bill.createdAt)}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {confirmedOrder.bill.items.map((it, idx) => {
+                    const lineQty = it.qty ?? it.quantity ?? 1;
+                    const price = roundCurrency(toSafeNumber(it.price ?? it.unitPrice, 0));
+                    return (
+                      <div key={idx} className="flex justify-between gap-2">
+                        <span className="text-white">
+                          {lineQty}x <span className="text-[#FF8A00] font-bold">[{it.itemNumber}]</span>{' '}
+                          {it.nameEn}
+                          {it.variant ? ` (${it.variant})` : ''}
+                        </span>
+                        <span className="font-bold text-[#FF8A00] shrink-0">
+                          {roundCurrency(price * lineQty)} {currency}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="border-t border-[#2A2A32] pt-2 space-y-1">
+                  <div className="flex justify-between text-[#B3B3BD]">
+                    <span>Subtotal</span>
+                    <span>{confirmedOrder.bill.subtotal} {currency}</span>
+                  </div>
+                  {confirmedOrder.bill.deliveryFee > 0 && (
+                    <div className="flex justify-between text-[#B3B3BD]">
+                      <span>Delivery Fee</span>
+                      <span>{confirmedOrder.bill.deliveryFee} {currency}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-sm font-extrabold text-white pt-1">
+                    <span>Total</span>
+                    <span className="text-[#FF8A00]">{confirmedOrder.bill.total} {currency}</span>
+                  </div>
+                </div>
               </div>
 
               <div className="app-card p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#B3B3BD]">
-                    Formatted Message Preview
+                    WhatsApp Message
                   </span>
                   <button
                     type="button"
@@ -194,22 +288,19 @@ export function QuickOrderModal({ payload, onClose }) {
                   </button>
                 </div>
                 <pre className="text-xs bg-[#0B0B0D] p-3.5 rounded-xl whitespace-pre-wrap font-sans text-white leading-relaxed border border-[#2A2A32]">
-                  {placedOrder.message}
+                  {confirmedOrder.message}
                 </pre>
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <a
-                  href={placedOrder.whatsappUrl}
+                  href={confirmedOrder.waUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 py-3.5 px-5 rounded-full text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg"
-                  style={{
-                    background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
-                  }}
+                  className="flex-1 py-3.5 px-5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-colors"
                 >
                   <MessageCircle className="w-5 h-5" />
-                  <span>Open WhatsApp Now</span>
+                  <span>Open WhatsApp Message</span>
                   <ExternalLink className="w-4 h-4" />
                 </a>
                 <button
@@ -220,10 +311,22 @@ export function QuickOrderModal({ payload, onClose }) {
                   Back to Menu
                 </button>
               </div>
+
+              {onOpenOrders && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenOrders();
+                  }}
+                  className="w-full py-2.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-xs font-bold text-[#FF8A00] hover:border-[#FF6B00] cursor-pointer"
+                >
+                  View Saved Order History
+                </button>
+              )}
             </div>
           ) : (
             <>
-              {/* Selected Item Card */}
               <div className="app-card p-3 flex items-center gap-3">
                 <MenuImage
                   src={item.image}
@@ -274,7 +377,6 @@ export function QuickOrderModal({ payload, onClose }) {
                 </div>
               </div>
 
-              {/* Mandatory Delivery/Pickup Checkout Form */}
               <OrderCheckoutForm
                 formId="quick-whatsapp-form"
                 checkout={checkout}
@@ -289,9 +391,8 @@ export function QuickOrderModal({ payload, onClose }) {
           )}
         </div>
 
-        {/* Sticky Footer */}
-        {!placedOrder && (
-          <div className="bg-[#16161A] p-4 border-t border-[#2A2A32] space-y-2 shrink-0">
+        {!confirmedOrder && (
+          <div className="bg-[#16161A] px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-[#2A2A32] space-y-2 shrink-0">
             {!checkout.isValid && (
               <p className="text-[11px] text-[#B3B3BD] text-center">
                 Complete required fields (<span className="text-[#E4002B] font-bold">*</span>) to enable WhatsApp ordering

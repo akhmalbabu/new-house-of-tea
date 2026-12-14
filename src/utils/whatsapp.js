@@ -1,3 +1,5 @@
+import { roundCurrency, toSafeNumber } from './pricing';
+
 export function formatOrderTimestamp(date = new Date()) {
   const d = date instanceof Date ? date : new Date(date);
   return d.toLocaleString('en-AE', {
@@ -36,11 +38,6 @@ export function sortItemsByNumber(items) {
   return [...items].sort((a, b) => parseItemNumberValue(a) - parseItemNumberValue(b));
 }
 
-function safeMoney(value, fallback = 0) {
-  const num = Number(value);
-  return Number.isFinite(num) ? Math.round(num * 100) / 100 : fallback;
-}
-
 export function buildWhatsAppOrderText({
   orderId,
   storeName,
@@ -69,14 +66,17 @@ export function buildWhatsAppOrderText({
       ? '🍽️ DINE-IN ORDER'
       : '🛍️ PICKUP ORDER';
   const computedSubtotal = items.reduce(
-    (s, it) => s + safeMoney(it.unitPrice) * Math.max(1, safeMoney(it.quantity, 1)),
+    (s, it) =>
+      s +
+      roundCurrency(it.unitPrice ?? it.price) *
+        Math.max(1, roundCurrency(toSafeNumber(it.quantity ?? it.qty, 1))),
     0
   );
   const cleanSubtotal =
-    subtotal !== undefined ? safeMoney(subtotal) : safeMoney(computedSubtotal);
-  const cleanDeliveryFee = isDelivery ? safeMoney(deliveryFee, 0) : 0;
+    subtotal !== undefined ? roundCurrency(subtotal) : roundCurrency(computedSubtotal);
+  const cleanDeliveryFee = isDelivery ? roundCurrency(toSafeNumber(deliveryFee, 0)) : 0;
   const cleanTotal =
-    total !== undefined ? safeMoney(total) : safeMoney(cleanSubtotal + cleanDeliveryFee);
+    total !== undefined ? roundCurrency(total) : roundCurrency(cleanSubtotal + cleanDeliveryFee);
 
   const lines = [];
   lines.push(`${(storeName || 'NEW HOUSE OF TEA CAFETERIA').toUpperCase()} 🍽️`);
@@ -95,9 +95,10 @@ export function buildWhatsAppOrderText({
 
   items.forEach((item, index) => {
     const itemNum = formatItemNumber(item);
-    const variantStr = item.variantLabel ? ` (${item.variantLabel})` : '';
-    const qty = Math.max(1, safeMoney(item.quantity, 1));
-    const lineTotal = safeMoney(safeMoney(item.unitPrice) * qty);
+    const variantText = item.variantLabel || item.variant || '';
+    const variantStr = variantText ? ` (${variantText})` : '';
+    const qty = Math.max(1, roundCurrency(toSafeNumber(item.quantity ?? item.qty, 1)));
+    const lineTotal = roundCurrency(roundCurrency(item.unitPrice ?? item.price) * qty);
     lines.push(
       `${index + 1}. [${itemNum}] ${item.nameEn}${variantStr} x${qty} = ${lineTotal} ${currency}`
     );
@@ -124,4 +125,14 @@ export function buildWhatsAppOrderText({
 export function buildWhatsAppUrl(whatsappNumber, message) {
   const digits = String(whatsappNumber || '971563193914').replace(/\D/g, '');
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+export function launchWhatsAppSync(waUrl) {
+  const link = document.createElement('a');
+  link.href = waUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }

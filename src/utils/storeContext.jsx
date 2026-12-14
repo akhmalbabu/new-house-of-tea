@@ -5,18 +5,21 @@ import {
   ADMIN_EMAIL,
   auth,
   db,
+  firebaseConfig,
   firebaseConfigError,
-  getStaffCreatorAuth,
   isFirebaseConfigured,
 } from '../firebase';
+import { deleteApp, initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   deleteUser,
+  getAuth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -29,6 +32,15 @@ import {
 
 const STORAGE_NAMESPACE = 'nhot_prod_v1';
 const CART_STORAGE_KEY = `${STORAGE_NAMESPACE}_cart`;
+const CUSTOMER_DETAILS_KEY = 'nhot_customer_details';
+const CUSTOMER_ORDER_HISTORY_KEY = 'nhot_customer_order_history';
+const SOUND_PREF_KEY = 'nhot_pos_sound_enabled';
+const PRESERVED_STORAGE_KEYS = new Set([
+  CART_STORAGE_KEY,
+  CUSTOMER_DETAILS_KEY,
+  CUSTOMER_ORDER_HISTORY_KEY,
+  SOUND_PREF_KEY,
+]);
 const LEGACY_STORAGE_KEYS = new Set([
   'menuItems',
   'menu',
@@ -84,7 +96,7 @@ function clearLegacyStorage() {
       const key = localStorage.key(i);
       if (
         key &&
-        key !== CART_STORAGE_KEY &&
+        !PRESERVED_STORAGE_KEYS.has(key) &&
         (key.startsWith('nhot_') || LEGACY_STORAGE_KEYS.has(key))
       ) {
         keysToRemove.push(key);
@@ -143,18 +155,59 @@ function describeFirebaseError(error) {
 }
 
 function cloudSafeOrder(order) {
-  const { firestoreId, ...orderData } = order;
-  return {
-    ...orderData,
-    subtotal: roundCurrency(orderData.subtotal),
-    deliveryFee: roundCurrency(orderData.deliveryFee),
-    total: roundCurrency(orderData.total),
-    items: (orderData.items || []).map(({ image, ...item }) => ({
-      ...item,
-      unitPrice: roundCurrency(item.unitPrice),
-      quantity: Math.max(1, Math.round(toSafeNumber(item.quantity, 1))),
-    })),
+  const safeItems = (order.items || []).map((entry) => {
+    const dealPrice = Number(roundCurrency(toSafeNumber(entry.unitPrice ?? entry.price, 0)));
+    const rawOriginal = Number(roundCurrency(toSafeNumber(entry.originalPrice, dealPrice)));
+    const originalPrice = rawOriginal > dealPrice ? rawOriginal : dealPrice;
+    const qty = Math.max(1, Math.round(toSafeNumber(entry.quantity ?? entry.qty, 1)));
+    const variantStr = String(entry.variantLabel ?? entry.variant ?? '');
+    return {
+      cartKey: String(entry.cartKey || `${entry.itemId || 'item'}::${entry.variantId || 'default'}`),
+      itemId: String(entry.itemId || ''),
+      itemNumber: String(entry.itemNumber || ''),
+      nameEn: String(entry.nameEn || ''),
+      nameAr: String(entry.nameAr || ''),
+      variantId: String(entry.variantId || 'default'),
+      variant: variantStr,
+      variantLabel: variantStr,
+      unitPrice: dealPrice,
+      price: dealPrice,
+      originalPrice,
+      qty,
+      quantity: qty,
+    };
+  });
+
+  const source = order.source === 'staff' ? 'staff' : 'customer';
+  const safe = {
+    orderId: String(order.orderId || ''),
+    source,
+    createdAt: String(order.createdAt || new Date().toISOString()),
+    timestamp: String(order.timestamp || new Date().toISOString()),
+    customerName:
+      String(order.customerName || '').trim() ||
+      (source === 'staff' ? 'Walk-in Customer' : 'Customer'),
+    customerPhone: String(order.customerPhone || '').trim(),
+    orderType: String(order.orderType || (source === 'staff' ? 'Counter / POS' : 'Delivery')),
+    notes: String(order.notes || '').trim(),
+    paymentMethod: String(order.paymentMethod || 'Cash on Delivery'),
+    items: safeItems,
+    subtotal: Number(roundCurrency(toSafeNumber(order.subtotal, 0))),
+    deliveryFee: Number(roundCurrency(toSafeNumber(order.deliveryFee, 0))),
+    total: Number(roundCurrency(toSafeNumber(order.total, 0))),
+    status: String(order.status || 'Pending'),
   };
+
+  if (source === 'customer') {
+    safe.address = String(order.address || '');
+    safe.landmark = String(order.landmark || '');
+  } else {
+    safe.staffId = String(order.staffId || '');
+    safe.staffUsername = String(order.staffUsername || '');
+    safe.staffName = String(order.staffName || '');
+  }
+
+  return safe;
 }
 
 const StoreContext = createContext(null);
@@ -169,6 +222,7 @@ export function StoreProvider({ children }) {
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const [currentStaff, setCurrentStaff] = useState(null);
   const [isAuthReady, setIsAuthReady] = useState(!isFirebaseConfigured);
+  const [isOrdersReady, setIsOrdersReady] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [cloudError, setCloudError] = useState(() => (isFirebaseConfigured ? '' : firebaseConfigError));
 
@@ -320,9 +374,18 @@ export function StoreProvider({ children }) {
 
       setIsAdminLoggedIn(false);
       try {
-        const profileSnapshot = await getDoc(doc(db, 'staffProfiles', user.uid));
+        const [profileSnapshot, roleSnapshot] = await Promise.all([
+          getDoc(doc(db, 'staffProfiles', user.uid)),
+          getDoc(doc(db, 'staffRoles', user.uid)),
+        ]);
         if (!active) return;
-        if (!profileSnapshot.exists() || profileSnapshot.data().active !== true) {
+        const hasActiveProfile =
+          profileSnapshot.exists() && profileSnapshot.data().active === true;
+        const hasActiveRole =
+          roleSnapshot.exists() &&
+          roleSnapshot.data().role === 'staff' &&
+          roleSnapshot.data().active === true;
+        if (!hasActiveProfile || !hasActiveRole) {
           await signOut(auth);
           setIsAuthReady(true);
           return;
@@ -356,10 +419,12 @@ export function StoreProvider({ children }) {
 
   // Real-time listener for ALL live orders (both Customer & Staff orders) for Admin and active Staff.
   useEffect(() => {
-    if ((!isAdminLoggedIn && !currentStaff) || !db) {
+    if ((!isAdminLoggedIn && !currentStaff?.id) || !db) {
       setOrders([]);
+      setIsOrdersReady(false);
       return undefined;
     }
+    setIsOrdersReady(false);
     return onSnapshot(
       collection(db, 'orders'),
       (snapshot) => {
@@ -367,16 +432,24 @@ export function StoreProvider({ children }) {
           .map((item) => ({ firestoreId: item.id, ...item.data() }))
           .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
         setOrders(nextOrders);
+        setIsOrdersReady(true);
       },
-      reportCloudError
+      (error) => {
+        setIsOrdersReady(true);
+        reportCloudError(error);
+      }
     );
-  }, [isAdminLoggedIn, currentStaff, reportCloudError]);
+  }, [isAdminLoggedIn, currentStaff?.id, reportCloudError]);
 
   // Cart operations stay local to the customer's device with safe arithmetic.
   const addToCart = useCallback((item, variant = null, quantity = 1) => {
     const variantId = variant ? variant.id : 'default';
     const variantLabel = variant ? variant.label : '';
     const unitPrice = roundCurrency(variant ? toSafeNumber(variant.price, 0) : toSafeNumber(item.price, 0));
+    const rawOriginal = roundCurrency(
+      variant ? toSafeNumber(variant.originalPrice, unitPrice) : toSafeNumber(item.originalPrice, unitPrice)
+    );
+    const originalPrice = rawOriginal > unitPrice ? rawOriginal : unitPrice;
     const qtyToAdd = Math.max(1, Math.round(toSafeNumber(quantity, 1)));
     const cartKey = `${item.id}::${variantId}`;
     setCart((previous) => {
@@ -398,6 +471,8 @@ export function StoreProvider({ children }) {
           variantId,
           variantLabel,
           unitPrice,
+          price: unitPrice,
+          originalPrice,
           quantity: qtyToAdd,
         },
       ];
@@ -563,35 +638,78 @@ export function StoreProvider({ children }) {
       if (!isAdminLoggedIn || !db) {
         return { ok: false, error: 'Sign in as admin before creating staff accounts.' };
       }
-      if (staff.email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+      const rawIdentifier = (staff.email || staff.username || '').trim().toLowerCase();
+      if (!rawIdentifier) {
+        return { ok: false, error: 'Enter a staff username or email address.' };
+      }
+      const staffEmail = rawIdentifier.includes('@') ? rawIdentifier : `${rawIdentifier}@hft.com`;
+      const cleanUsername = staffEmail.split('@')[0];
+      const staffName = (staff.name || '').trim();
+      const staffRoleLabel = (staff.role || '').trim() || 'staff';
+
+      if (!staffName) {
+        return { ok: false, error: 'Enter the staff member full name.' };
+      }
+      if (staffEmail === ADMIN_EMAIL.toLowerCase()) {
         return { ok: false, error: 'The admin email cannot be assigned as a staff account.' };
       }
-      let credential;
+
+      let secondaryApp = null;
+      let secondaryAuth = null;
+      let createdUser = null;
+
       try {
-        const creatorAuth = getStaffCreatorAuth();
-        credential = await createUserWithEmailAndPassword(creatorAuth, staff.email.trim(), staff.password);
+        secondaryApp = initializeApp(firebaseConfig, `StaffCreator_${Date.now()}`);
+        secondaryAuth = getAuth(secondaryApp);
+        const cred = await createUserWithEmailAndPassword(
+          secondaryAuth,
+          staffEmail,
+          staff.password
+        );
+        createdUser = cred.user;
+        const newUid = cred.user.uid;
+
+        await signOut(secondaryAuth);
+        await deleteApp(secondaryApp);
+        secondaryApp = null;
+        secondaryAuth = null;
+
         const profile = {
-          email: staff.email.trim().toLowerCase(),
-          username: staff.email.trim().split('@')[0],
-          name: staff.name.trim(),
-          role: staff.role?.trim() || 'Counter Cashier',
+          email: staffEmail,
+          username: cleanUsername,
+          name: staffName,
+          role: staffRoleLabel,
           active: true,
         };
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'staffProfiles', credential.user.uid), profile);
-        batch.set(doc(db, 'staffRoles', credential.user.uid), { role: 'staff', active: true });
-        await batch.commit();
-        await signOut(creatorAuth);
-        return { ok: true, staff: { id: credential.user.uid, ...profile } };
+
+        await setDoc(doc(db, 'staffProfiles', newUid), profile);
+        await setDoc(doc(db, 'staffRoles', newUid), { role: 'staff', active: true });
+
+        return { ok: true, staff: { id: newUid, ...profile } };
       } catch (error) {
-        if (credential?.user) {
+        if (createdUser && secondaryAuth) {
           try {
-            await deleteUser(credential.user);
+            await deleteUser(createdUser);
           } catch {
             // Firebase may already have created an incomplete account.
           }
         }
-        return { ok: false, error: describeFirebaseError(error) };
+        return { ok: false, error: error?.message || describeFirebaseError(error) };
+      } finally {
+        if (secondaryAuth) {
+          try {
+            await signOut(secondaryAuth);
+          } catch {
+            // Ignore cleanup errors.
+          }
+        }
+        if (secondaryApp) {
+          try {
+            await deleteApp(secondaryApp);
+          } catch {
+            // Ignore cleanup errors.
+          }
+        }
       }
     },
     [isAdminLoggedIn]
@@ -636,23 +754,35 @@ export function StoreProvider({ children }) {
     [runCloudAction]
   );
 
-  const addOrder = useCallback(
-    async (order) => {
-      if (!db) {
-        setCloudError(firebaseConfigError);
-        return { ok: false, error: firebaseConfigError };
-      }
-      const orderRef = doc(collection(db, 'orders'));
+  const addOrder = useCallback(async (order) => {
+    if (!db) {
+      setCloudError(firebaseConfigError);
+      return { ok: false, error: firebaseConfigError };
+    }
+    try {
       const safeOrder = cloudSafeOrder(order);
-      const nextOrder = { ...safeOrder, firestoreId: orderRef.id };
-      if (isAdminLoggedIn || currentStaff) {
-        setOrders((previous) => [nextOrder, ...previous]);
+      if (safeOrder.source === 'customer' && safeOrder.orderId) {
+        const orderRef = doc(db, 'orders', safeOrder.orderId);
+        try {
+          await setDoc(orderRef, safeOrder);
+        } catch {
+          // Automatic 1-retry fallback if the first mobile network write fails.
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          await setDoc(orderRef, safeOrder);
+        }
+        setCloudError('');
+        return { ok: true, order: { ...safeOrder, firestoreId: safeOrder.orderId } };
       }
-      const result = await runCloudAction(() => setDoc(orderRef, safeOrder));
-      return { ...result, order: nextOrder };
-    },
-    [isAdminLoggedIn, currentStaff, runCloudAction]
-  );
+
+      const docRef = await addDoc(collection(db, 'orders'), safeOrder);
+      setCloudError('');
+      return { ok: true, order: { ...safeOrder, firestoreId: docRef.id } };
+    } catch (error) {
+      const message = error?.message || describeFirebaseError(error);
+      setCloudError(message);
+      return { ok: false, error: message };
+    }
+  }, []);
 
   const updateOrderStatus = useCallback(
     async (orderId, status) => {
@@ -695,18 +825,37 @@ export function StoreProvider({ children }) {
     }
   }, [reportCloudError]);
 
-  const loginStaff = useCallback(async (email, password) => {
+  const loginStaff = useCallback(async (identifier, password) => {
     if (!auth || !db) {
       return { ok: false, error: firebaseConfigError };
     }
+    const raw = (identifier || '').trim().toLowerCase();
+    if (!raw) {
+      return { ok: false, error: 'Enter your staff username or email address.' };
+    }
+    const loginEmail = raw.includes('@') ? raw : `${raw}@hft.com`;
     try {
-      const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-      const profileSnapshot = await getDoc(doc(db, 'staffProfiles', credential.user.uid));
-      if (!profileSnapshot.exists() || profileSnapshot.data().active !== true) {
+      const credential = await signInWithEmailAndPassword(auth, loginEmail, password);
+      const [profileSnapshot, roleSnapshot] = await Promise.all([
+        getDoc(doc(db, 'staffProfiles', credential.user.uid)),
+        getDoc(doc(db, 'staffRoles', credential.user.uid)),
+      ]);
+      const validProfile =
+        profileSnapshot.exists() && profileSnapshot.data().active === true;
+      const validRole =
+        roleSnapshot.exists() &&
+        roleSnapshot.data().role === 'staff' &&
+        roleSnapshot.data().active === true;
+      if (!validProfile || !validRole) {
         await signOut(auth);
-        return { ok: false, error: 'This staff account is disabled. Contact the admin.' };
+        return {
+          ok: false,
+          error: 'This staff account is inactive or missing staff permissions. Contact the admin.',
+        };
       }
-      return { ok: true, staff: { id: credential.user.uid, ...profileSnapshot.data() } };
+      const staffData = { id: credential.user.uid, ...profileSnapshot.data() };
+      setCurrentStaff(staffData);
+      return { ok: true, staff: staffData };
     } catch (error) {
       return { ok: false, error: describeFirebaseError(error) };
     }
@@ -756,6 +905,7 @@ export function StoreProvider({ children }) {
     loginStaff,
     logoutStaff,
     isAuthReady,
+    isOrdersReady,
     isLoading,
     cloudError,
   };

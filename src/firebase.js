@@ -34,14 +34,3 @@ export const firebaseApp = isFirebaseConfigured
 
 export const auth = firebaseApp ? getAuth(firebaseApp) : null;
 export const db = firebaseApp ? getFirestore(firebaseApp) : null;
-
-// Staff accounts are created through a secondary Firebase app so adding a
-// cashier does not sign the administrator out of the primary app.
-export function getStaffCreatorAuth() {
-  if (!firebaseApp) {
-    throw new Error(firebaseConfigError || 'Firebase is not configured.');
-  }
-  const staffApp = getApps().find((app) => app.name === 'staff-account-creator')
-    || initializeApp(firebaseConfig, 'staff-account-creator');
-  return getAuth(staffApp);
-}

@@ -132,12 +132,14 @@ export function VariantBottomSheet({
               </div>
 
               <div className="space-y-2">
-                {item.variants.map((v) => {
-                  const isSelected = selectedVariant?.id === v.id;
+                {item.variants.map((v, idx) => {
+                  const vKey = v.id || v.label || idx;
+                  const isSelected =
+                    (selectedVariant?.id || selectedVariant?.label) === (v.id || v.label);
                   const vp = getVariantPricing(v, 0);
                   return (
                     <button
-                      key={v.id}
+                      key={vKey}
                       type="button"
                       onClick={() => setSelectedVariant(v)}
                       className={`w-full flex items-center justify-between p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
@@ -215,7 +217,7 @@ export function VariantBottomSheet({
         </div>
 
         {/* Sticky bottom action bar */}
-        <div className="p-4 border-t border-[#2A2A32] bg-[#16161A] space-y-2.5 shrink-0">
+        <div className="px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-[#2A2A32] bg-[#16161A] space-y-2.5 shrink-0">
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2">
               <span className="text-xs text-[#B3B3BD] font-bold">Total for {itemNum}</span>

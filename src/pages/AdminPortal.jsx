@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   LogOut,
@@ -18,12 +18,16 @@ import {
   UtensilsCrossed,
   Save,
   Flame,
+  Printer,
 } from 'lucide-react';
 import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { MenuImage } from '../components/MenuImage';
-import { formatItemNumber, sortItemsByNumber } from '../utils/whatsapp';
+import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
+import { IncomingOrderBanner } from '../components/IncomingOrderBanner';
+import { useIncomingOrderAlert } from '../utils/useIncomingOrderAlert';
+import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
 
 const BADGE_OPTIONS = ['', 'BESTSELLER', 'POPULAR', 'FAMILY PACK', 'SPECIAL'];
@@ -69,6 +73,7 @@ export function AdminPortal({ onNavigate }) {
     loginAdmin,
     logoutAdmin,
     isAuthReady,
+    isOrdersReady,
     isLoading,
     cloudError,
   } = useStore();
@@ -117,9 +122,23 @@ export function AdminPortal({ onNavigate }) {
 
   const [editingStaff, setEditingStaff] = useState(null);
   const [isNewStaff, setIsNewStaff] = useState(false);
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
+  const [staffFormError, setStaffFormError] = useState('');
 
   const [orderStaffFilter, setOrderStaffFilter] = useState('all');
   const [settingsDraft, setSettingsDraft] = useState(storeSettings);
+  const [receiptOrder, setReceiptOrder] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const { soundEnabled, toggleSound, testSound, pendingCustomerOrders } =
+    useIncomingOrderAlert({
+      orders,
+      isOrdersReady,
+      isActive: isAdminLoggedIn,
+      currency,
+    });
+
+  useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
   useEffect(() => {
     if (activeTab !== 'settings') {
@@ -129,7 +148,8 @@ export function AdminPortal({ onNavigate }) {
 
   const notify = (msg) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 2400);
+    clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(''), 2400);
   };
 
   const handleAdminLogin = async (e) => {
@@ -281,26 +301,40 @@ export function AdminPortal({ onNavigate }) {
 
   const saveStaffForm = async (e) => {
     e.preventDefault();
-    if (!editingStaff) return;
-    if (isNewStaff) {
-      const result = await createStaff(editingStaff);
-      if (!result.ok) {
-        notify(result.error);
-        return;
+    if (!editingStaff || isSavingStaff) return;
+    setStaffFormError('');
+    setIsSavingStaff(true);
+    try {
+      if (isNewStaff) {
+        const result = await createStaff(editingStaff);
+        if (!result.ok) {
+          const msg = result.error || 'Failed to create staff account.';
+          setStaffFormError(msg);
+          notify(msg);
+          return;
+        }
+        notify(`Staff login created for ${result.staff.email}`);
+      } else {
+        const result = await updateStaff(editingStaff.id, {
+          name: editingStaff.name,
+          role: editingStaff.role,
+        });
+        if (!result.ok) {
+          const msg = result.error || 'Failed to update staff account.';
+          setStaffFormError(msg);
+          notify(msg);
+          return;
+        }
+        notify(`Updated staff ${editingStaff.email}`);
       }
-      notify(`Staff login created for ${result.staff.email}`);
-    } else {
-      const result = await updateStaff(editingStaff.id, {
-        name: editingStaff.name,
-        role: editingStaff.role,
-      });
-      if (!result.ok) {
-        notify(result.error);
-        return;
-      }
-      notify(`Updated staff ${editingStaff.email}`);
+      setEditingStaff(null);
+    } catch (error) {
+      const msg = error?.message || 'Unexpected error saving staff account.';
+      setStaffFormError(msg);
+      notify(msg);
+    } finally {
+      setIsSavingStaff(false);
     }
-    setEditingStaff(null);
   };
 
   const handleSaveSettings = (e) => {
@@ -419,7 +453,7 @@ export function AdminPortal({ onNavigate }) {
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white pb-12">
       {/* Top Admin Header */}
-      <header className="sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 py-3">
+      <header className="no-print sticky top-0 z-30 bg-[#16161A] border-b border-[#2A2A32] px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -437,7 +471,28 @@ export function AdminPortal({ onNavigate }) {
             />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleSound}
+              className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold border cursor-pointer transition-colors ${
+                soundEnabled
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                  : 'bg-[#0B0B0D] border-[#2A2A32] text-[#B3B3BD]'
+              }`}
+            >
+              {soundEnabled ? '🔔 Sound ON' : '🔕 Muted'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                testSound();
+                notify('Order alert chime tested');
+              }}
+              className="px-2.5 py-1.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00] text-xs font-bold text-[#FF8A00] cursor-pointer"
+            >
+              Test Bell
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('/staff')}
@@ -495,7 +550,7 @@ export function AdminPortal({ onNavigate }) {
       </header>
 
       {cloudError && (
-        <div className="max-w-6xl mx-auto px-4 pt-4">
+        <div className="no-print max-w-6xl mx-auto px-4 pt-4">
           <div className="app-card px-4 py-3 border border-[#E4002B]/50 text-xs text-[#FFB0B0]">
             Firestore: {cloudError}
           </div>
@@ -503,13 +558,29 @@ export function AdminPortal({ onNavigate }) {
       )}
 
       {toast && (
-        <div className="fixed bottom-5 right-4 sm:right-5 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
+        <div className="no-print fixed bottom-5 right-4 sm:right-5 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#16161A] border border-[#FF6B00]/60 text-white text-xs font-bold shadow-2xl flex items-center gap-2 animate-fade-in">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="truncate">{toast}</span>
         </div>
       )}
 
-      <main className="max-w-6xl mx-auto p-4 space-y-4">
+      <main className="no-print max-w-6xl mx-auto p-4 space-y-4">
+        <IncomingOrderBanner
+          pendingOrders={pendingCustomerOrders}
+          currency={currency}
+          onAcceptOrder={async (ord) => {
+            const res = await updateOrderStatus(
+              ord.firestoreId || ord.orderId,
+              'Preparing'
+            );
+            if (res && !res.ok) {
+              notify(res.error);
+            } else {
+              notify(`Order #${ord.orderId} accepted — Preparing`);
+            }
+          }}
+          onViewOrder={(ord) => setReceiptOrder(ord)}
+        />
         {/* ================= TAB 1: MENU EDITOR ================= */}
         {activeTab === 'menu' && (
           <div className="space-y-4">
@@ -850,6 +921,7 @@ export function AdminPortal({ onNavigate }) {
               <button
                 type="button"
                 onClick={() => {
+                  setStaffFormError('');
                   setEditingStaff({
                     name: '',
                     email: '',
@@ -922,6 +994,7 @@ export function AdminPortal({ onNavigate }) {
                         <button
                           type="button"
                           onClick={() => {
+                            setStaffFormError('');
                             setEditingStaff({ ...st });
                             setIsNewStaff(false);
                           }}
@@ -997,7 +1070,11 @@ export function AdminPortal({ onNavigate }) {
                             ? `Staff: ${ord.staffName}`
                             : 'Customer WhatsApp'}
                         </span>
-                        <p className="text-[11px] text-[#B3B3BD] mt-0.5">{ord.timestamp}</p>
+                        <p className="text-[11px] text-[#B3B3BD] mt-0.5">
+                          {ord.timestamp?.includes('T')
+                            ? formatOrderTimestamp(ord.timestamp)
+                            : ord.timestamp}
+                        </p>
                       </div>
 
                       <select
@@ -1062,9 +1139,19 @@ export function AdminPortal({ onNavigate }) {
 
                     <div className="flex items-center justify-between text-xs pt-1">
                       <span className="text-[#B3B3BD]">{ord.paymentMethod}</span>
-                      <span className="text-sm font-extrabold text-[#FF8A00]">
-                        {ord.total} {currency}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-extrabold text-[#FF8A00]">
+                          {ord.total} {currency}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReceiptOrder(ord)}
+                          className="px-2.5 py-1 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-[#FF6B00] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Printer className="w-3 h-3" />
+                          <span>Receipt</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1390,6 +1477,7 @@ export function AdminPortal({ onNavigate }) {
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       placeholder="e.g. 30"
                       value={editingItem.originalPrice ?? ''}
                       onChange={(e) =>
@@ -1404,7 +1492,8 @@ export function AdminPortal({ onNavigate }) {
                     </label>
                     <input
                       type="number"
-                      min="1"
+                      min="0"
+                      step="any"
                       required
                       value={editingItem.price}
                       onChange={(e) =>
@@ -1505,6 +1594,8 @@ export function AdminPortal({ onNavigate }) {
                         />
                         <input
                           type="number"
+                          min="0"
+                          step="any"
                           placeholder="Orig."
                           title="Original Price (Optional)"
                           value={v.originalPrice ?? ''}
@@ -1520,6 +1611,8 @@ export function AdminPortal({ onNavigate }) {
                         />
                         <input
                           type="number"
+                          min="0"
+                          step="any"
                           placeholder="Deal"
                           title="Deal Price"
                           value={v.price}
@@ -1608,7 +1701,7 @@ export function AdminPortal({ onNavigate }) {
               </div>
             </div>
 
-            <div className="p-4 border-t border-[#2A2A32] flex justify-end gap-2">
+            <div className="px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-[#2A2A32] flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEditingItem(null)}
@@ -1747,9 +1840,11 @@ export function AdminPortal({ onNavigate }) {
               className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white"
             />
             <input
-              type="email"
+              type="text"
               required
-              placeholder="Staff email address"
+              autoCapitalize="none"
+              autoCorrect="off"
+              placeholder="Staff username or email (e.g. ali or ali@hft.com)"
               value={editingStaff.email}
               readOnly={!isNewStaff}
               onChange={(e) => setEditingStaff((s) => ({ ...s, email: e.target.value }))}
@@ -1774,27 +1869,41 @@ export function AdminPortal({ onNavigate }) {
               onChange={(e) => setEditingStaff((s) => ({ ...s, role: e.target.value }))}
               className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white"
             />
+            {staffFormError && (
+              <p className="text-[11px] font-bold text-[#FF8A00] bg-[#E4002B]/20 border border-[#E4002B]/40 px-3 py-2 rounded-xl">
+                {staffFormError}
+              </p>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
+                disabled={isSavingStaff}
                 onClick={() => setEditingStaff(null)}
-                className="px-4 py-2 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white font-bold cursor-pointer"
+                className="px-4 py-2 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white font-bold cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-full text-white font-extrabold cursor-pointer"
+                disabled={isSavingStaff}
+                className="px-5 py-2 rounded-full text-white font-extrabold cursor-pointer disabled:opacity-50"
                 style={{
                   background: `linear-gradient(135deg, ${brandColor}, #FF6B00)`,
                 }}
               >
-                Save Staff
+                {isSavingStaff ? 'Saving...' : 'Save Staff'}
               </button>
             </div>
           </form>
         </div>
       )}
+      {/* 80mm Thermal Receipt Modal */}
+      <ThermalReceiptModal
+        order={receiptOrder}
+        storeSettings={storeSettings}
+        brandColor={brandColor}
+        onClose={() => setReceiptOrder(null)}
+      />
     </div>
   );
 }
