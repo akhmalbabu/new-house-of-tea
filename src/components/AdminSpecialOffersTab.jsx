@@ -17,6 +17,7 @@ import {
   normalizeOfferNumber,
 } from '../utils/specialOffers';
 import { roundCurrency, toSafeNumber } from '../utils/pricing';
+import { compressImageFile } from '../utils/imageUpload';
 
 const BADGE_PRESETS = ['Weekend Special', 'Today Only', 'Combo Deal', 'Limited Offer'];
 
@@ -81,33 +82,13 @@ export function AdminSpecialOffersTab({
     setIsNewOffer(false);
   };
 
-  // Compress uploaded 1:1 poster image to max 800x800 JPEG (high quality, fits Firestore limits cleanly)
-  const handlePosterUpload = (e) => {
+  const handlePosterUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') return;
-      const img = new Image();
-      img.onload = () => {
-        const maxSide = 800;
-        const largest = Math.max(img.width, img.height);
-        const scale = largest > maxSide ? maxSide / largest : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          setEditingOffer((p) => ({ ...p, image: reader.result }));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.82);
-        setEditingOffer((p) => ({ ...p, image: compressed }));
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
+    const compressed = await compressImageFile(file, { maxSide: 800, quality: 0.82 });
+    if (compressed) {
+      setEditingOffer((p) => ({ ...p, image: compressed }));
+    }
   };
 
   const setWeekendDates = () => {

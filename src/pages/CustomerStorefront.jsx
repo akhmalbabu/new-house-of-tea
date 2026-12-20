@@ -388,7 +388,6 @@ export function CustomerStorefront({ onNavigate }) {
                 <Menu className="w-5 h-5" />
               </button>
               <BrandLogo
-                brandColor={brandColor}
                 storeName={storeSettings.nameEn}
                 nameAr={storeSettings.shortNameAr || storeSettings.nameAr}
               />
@@ -1002,7 +1001,6 @@ export function CustomerStorefront({ onNavigate }) {
           <main className="px-4 pt-4 space-y-4 max-w-[680px] mx-auto">
             <div className="app-card p-5 space-y-4">
               <BrandLogo
-                brandColor={brandColor}
                 storeName={storeSettings.nameEn}
                 nameAr={storeSettings.nameAr}
               />
@@ -1264,7 +1262,6 @@ export function CustomerStorefront({ onNavigate }) {
               <div className="px-5 pt-[max(env(safe-area-inset-top),20px)] pb-5 space-y-5 overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <BrandLogo
-                    brandColor={brandColor}
                     storeName={storeSettings.nameEn}
                     nameAr={storeSettings.shortNameAr || storeSettings.nameAr}
                   />

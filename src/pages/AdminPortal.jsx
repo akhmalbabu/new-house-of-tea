@@ -31,6 +31,7 @@ import { IncomingOrderBanner } from '../components/IncomingOrderBanner';
 import { AdminDeliveryTab } from '../components/AdminDeliveryTab';
 import { AdminSpecialOffersTab } from '../components/AdminSpecialOffersTab';
 import { useIncomingOrderAlert } from '../utils/useIncomingOrderAlert';
+import { compressImageFile } from '../utils/imageUpload';
 import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
 
@@ -208,32 +209,11 @@ export function AdminPortal({ onNavigate }) {
     [filteredOrders]
   );
 
-  // Compress uploaded photos via HTML5 Canvas (max width 600px, JPEG 0.75) to keep Firestore documents fast and compact
-  const handleFileUpload = (e, onSuccess) => {
+  const handleFileUpload = async (e, onSuccess) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') return;
-      const img = new Image();
-      img.onload = () => {
-        const maxWidth = 600;
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          onSuccess(reader.result);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.75);
-        onSuccess(compressed);
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
+    const compressed = await compressImageFile(file, { maxSide: 600, quality: 0.75 });
+    if (compressed) onSuccess(compressed);
   };
 
   const openNewItemModal = () => {
@@ -385,7 +365,6 @@ export function AdminPortal({ onNavigate }) {
           <div className="app-card p-6 space-y-5">
             <div className="flex items-center justify-between">
               <BrandLogo
-                brandColor={brandColor}
                 storeName={storeSettings.nameEn}
                 nameAr={storeSettings.shortNameAr}
               />
@@ -477,7 +456,6 @@ export function AdminPortal({ onNavigate }) {
               <span>Live Storefront</span>
             </button>
             <BrandLogo
-              brandColor={brandColor}
               storeName="No-Code Admin Portal"
               nameAr={storeSettings.nameEn}
             />

@@ -27,8 +27,8 @@ export function toFiniteNumber(value, fallback = 0) {
 }
 
 export function isValidCoordinate(lat, lng) {
-  if (lat === null || lat === undefined || lat === '') return false;
-  if (lng === null || lng === undefined || lng === '') return false;
+  if (lat === null || lat === undefined || String(lat).trim() === '') return false;
+  if (lng === null || lng === undefined || String(lng).trim() === '') return false;
   const nLat = Number(lat);
   const nLng = Number(lng);
   return (

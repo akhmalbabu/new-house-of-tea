@@ -12,7 +12,11 @@ import {
 } from 'lucide-react';
 import { roundCurrency, toSafeNumber } from '../utils/pricing';
 import { useStore } from '../utils/storeContext';
-import { DEFAULT_DELIVERY_SETTINGS, isValidCoordinate } from '../../shared/deliveryFee.js';
+import {
+  DEFAULT_DELIVERY_SETTINGS,
+  calculateDeliveryFee,
+  isValidCoordinate,
+} from '../../shared/deliveryFee.js';
 import {
   fetchDeliveryDistanceQuote,
   reverseGeoapifyPlace,
@@ -224,7 +228,21 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
       signal: controller.signal,
     })
       .then((quote) => {
-        setDeliveryQuote(quote);
+        // Re-apply live Firestore delivery rules over distanceKm so CDN-cached routes never use stale fees.
+        const freshFee = calculateDeliveryFee({
+          distanceKm: quote.distanceKm,
+          orderType: 'Delivery',
+          freeRadiusKm: activeDeliverySettings.freeRadiusKm,
+          baseFeeAfterFree: activeDeliverySettings.baseFeeAfterFree,
+          extraKmRate: activeDeliverySettings.extraKmRate,
+          maxDeliveryKm: activeDeliverySettings.maxDeliveryKm,
+        });
+        setDeliveryQuote({
+          ...quote,
+          deliveryFeeAed: freshFee.deliveryFeeAed,
+          isFree: freshFee.isFree,
+          withinRange: freshFee.withinRange,
+        });
       })
       .catch((error) => {
         if (error?.name !== 'AbortError') {
@@ -271,6 +289,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
   }, []);
 
   const resetForm = useCallback(() => {
+    setNotes('');
     setTouched({});
     setAttemptedSubmit(false);
   }, []);

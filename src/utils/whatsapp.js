@@ -13,11 +13,6 @@ export function formatOrderTimestamp(date = new Date()) {
   });
 }
 
-export function generateOrderId() {
-  const fourDigit = Math.floor(1000 + Math.random() * 9000);
-  return `NH-${fourDigit}`;
-}
-
 export function formatItemNumber(input) {
   const rawVal =
     input && typeof input === 'object' ? input.itemNumber ?? input.number : input;
@@ -29,10 +24,20 @@ export function formatItemNumber(input) {
   return `#${clean}`;
 }
 
-export function parseItemNumberValue(item) {
+function parseItemNumberValue(item) {
   const raw = item && typeof item === 'object' ? item.itemNumber ?? item.number : item;
   const digits = String(raw || '').replace(/\D/g, '');
   return digits ? parseInt(digits, 10) : 9999;
+}
+
+export function formatDeliveryDistanceNote({ orderType, deliveryQuote, customerLat, customerLng } = {}) {
+  const cleanType = orderType === 'Pickup' ? 'Takeaway' : orderType;
+  if (cleanType !== 'Delivery' || deliveryQuote?.distanceKm === undefined) return '';
+  const estFlag = deliveryQuote.isEstimated ? ' est' : '';
+  const pinPart = isValidCoordinate(customerLat, customerLng)
+    ? ` | Pin: ${Number(customerLat).toFixed(5)},${Number(customerLng).toFixed(5)}`
+    : '';
+  return `[Dist: ${deliveryQuote.distanceKm} km${estFlag}${pinPart}]`;
 }
 
 export function sortItemsByNumber(items) {

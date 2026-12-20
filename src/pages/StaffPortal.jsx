@@ -444,7 +444,6 @@ export function StaffPortal({ onNavigate }) {
           <div className="app-card p-6 space-y-5">
             <div className="flex items-center justify-between">
               <BrandLogo
-                brandColor={brandColor}
                 storeName={storeSettings.nameEn}
                 nameAr={storeSettings.shortNameAr}
               />
@@ -541,7 +540,6 @@ export function StaffPortal({ onNavigate }) {
               <ArrowLeft className="w-4 h-4" />
             </button>
             <BrandLogo
-              brandColor={brandColor}
               storeName="Staff Sales POS"
               nameAr={`${currentStaff.name} (@${currentStaff.username})`}
             />
