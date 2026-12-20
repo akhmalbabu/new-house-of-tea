@@ -19,6 +19,7 @@ import {
   Save,
   Flame,
   Printer,
+  MapPin,
 } from 'lucide-react';
 import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
@@ -26,6 +27,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { MenuImage } from '../components/MenuImage';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
 import { IncomingOrderBanner } from '../components/IncomingOrderBanner';
+import { AdminDeliveryTab } from '../components/AdminDeliveryTab';
 import { useIncomingOrderAlert } from '../utils/useIncomingOrderAlert';
 import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
@@ -52,6 +54,9 @@ export function AdminPortal({ onNavigate }) {
   const {
     storeSettings,
     updateStoreSettings,
+    deliverySettings,
+    updateDeliverySettings,
+    deliverySettingsError,
     menuItems,
     addMenuItem,
     updateMenuItem,
@@ -518,6 +523,7 @@ export function AdminPortal({ onNavigate }) {
             { id: 'banners', label: `Offers & Banners (${banners.length})`, icon: Megaphone },
             { id: 'staff', label: `Staff Accounts (${staffAccounts.length})`, icon: Users },
             { id: 'orders', label: `Orders & Sales (${orders.length})`, icon: ClipboardList },
+            { id: 'delivery', label: 'Delivery Fees & Zones', icon: MapPin },
             { id: 'settings', label: 'Store & WhatsApp', icon: Settings },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -1160,7 +1166,18 @@ export function AdminPortal({ onNavigate }) {
           </div>
         )}
 
-        {/* ================= TAB 5: STORE & WHATSAPP SETTINGS ================= */}
+        {/* ================= TAB 5: ROAD-DISTANCE DELIVERY SETTINGS ================= */}
+        {activeTab === 'delivery' && (
+          <AdminDeliveryTab
+            deliverySettings={deliverySettings}
+            deliverySettingsError={deliverySettingsError}
+            onSaveDeliverySettings={updateDeliverySettings}
+            brandColor={brandColor}
+            notify={notify}
+          />
+        )}
+
+        {/* ================= TAB 6: STORE & WHATSAPP SETTINGS ================= */}
         {activeTab === 'settings' && (
           <form onSubmit={handleSaveSettings} className="app-card p-5 space-y-5 max-w-3xl">
             <div>
@@ -1246,7 +1263,7 @@ export function AdminPortal({ onNavigate }) {
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-sm font-bold text-[#FF8A00]"
                 />
                 <p className="text-[11px] text-[#B3B3BD] mt-1">
-                  Applied automatically for Delivery orders (0 {settingsDraft.currency || currency} for Store Pickup).
+                  Fallback flat fee when distance pricing is off or unpinned (0 {settingsDraft.currency || currency} for Pickup).
                 </p>
               </div>
 

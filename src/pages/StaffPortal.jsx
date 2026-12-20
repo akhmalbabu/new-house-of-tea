@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, lazy, Suspense } from 'react';
 import {
   Search,
   Plus,
@@ -16,6 +16,7 @@ import {
   Banknote,
   CheckCircle2,
   X,
+  MapPin,
 } from 'lucide-react';
 import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
@@ -34,10 +35,19 @@ import {
   sortItemsByNumber,
 } from '../utils/whatsapp';
 import { getItemPricing, roundCurrency, toSafeNumber } from '../utils/pricing';
+import { DEFAULT_DELIVERY_SETTINGS, calculateDeliveryFee } from '../../shared/deliveryFee.js';
+import { fetchDeliveryDistanceQuote } from '../utils/deliveryDistance';
+
+const GeoapifyMapPickerModal = lazy(() =>
+  import('../components/GeoapifyMapPickerModal').then((m) => ({
+    default: m.GeoapifyMapPickerModal,
+  }))
+);
 
 export function StaffPortal({ onNavigate }) {
   const {
     storeSettings,
+    deliverySettings,
     menuItems,
     currentStaff,
     loginStaff,
@@ -72,6 +82,11 @@ export function StaffPortal({ onNavigate }) {
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [discountMode, setDiscountMode] = useState('AED');
   const [discountValue, setDiscountValue] = useState('');
+  const [posDeliveryDistance, setPosDeliveryDistance] = useState('');
+  const [posDeliveryQuote, setPosDeliveryQuote] = useState(null);
+  const [posDeliveryPin, setPosDeliveryPin] = useState(null);
+  const [posDeliveryFeeOverride, setPosDeliveryFeeOverride] = useState('');
+  const [posMapOpen, setPosMapOpen] = useState(false);
   const [cashPaid, setCashPaid] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -153,9 +168,35 @@ export function StaffPortal({ onNavigate }) {
     return Math.min(itemsSubtotal, Number(rawVal.toFixed(2)));
   }, [discountMode, discountValue, itemsSubtotal]);
 
+  const activeDeliverySettings = deliverySettings || DEFAULT_DELIVERY_SETTINGS;
+  const activeDeliveryPresets = useMemo(
+    () =>
+      Array.isArray(activeDeliverySettings.areaPresets)
+        ? activeDeliverySettings.areaPresets.filter((p) => p && p.active !== false)
+        : [],
+    [activeDeliverySettings.areaPresets]
+  );
+
+  const isPhoneDelivery = orderType === 'Phone Delivery';
+
+  const activePosDeliveryFee = useMemo(() => {
+    if (!isPhoneDelivery) return 0;
+    if (posDeliveryFeeOverride !== '') {
+      return Math.max(0, roundCurrency(toSafeNumber(posDeliveryFeeOverride, 0)));
+    }
+    if (posDeliveryQuote && posDeliveryQuote.withinRange) {
+      return Math.max(0, roundCurrency(toSafeNumber(posDeliveryQuote.deliveryFeeAed, 0)));
+    }
+    return 0;
+  }, [isPhoneDelivery, posDeliveryFeeOverride, posDeliveryQuote]);
+
   const finalTotal = useMemo(
-    () => Math.max(0, Number((itemsSubtotal - discountAmount).toFixed(2))),
-    [itemsSubtotal, discountAmount]
+    () =>
+      Math.max(
+        0,
+        Number((itemsSubtotal - discountAmount + activePosDeliveryFee).toFixed(2))
+      ),
+    [itemsSubtotal, discountAmount, activePosDeliveryFee]
   );
 
   const ticketCount = useMemo(
@@ -256,10 +297,20 @@ export function StaffPortal({ onNavigate }) {
       const orderId = `POS-${Date.now().toString().slice(-6)}`;
       const isoNow = new Date().toISOString();
       const subtotalValue = Number(itemsSubtotal);
+      const deliveryFeeValue = Number(activePosDeliveryFee);
       const totalValue = Number(finalTotal);
       const discountNote =
         discountAmount > 0 ? `[POS Discount: -${discountAmount.toFixed(2)} AED]` : '';
-      const combinedNotes = [notes?.trim(), discountNote].filter(Boolean).join(' ');
+      const distNote =
+        isPhoneDelivery && posDeliveryQuote?.distanceKm !== undefined
+          ? `[Dist: ${posDeliveryQuote.distanceKm} km${
+              posDeliveryQuote.isEstimated ? ' est' : ''
+            }]`
+          : '';
+      const combinedNotes = [notes?.trim(), discountNote, distNote]
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, 500);
 
       const payload = {
         orderId,
@@ -273,7 +324,7 @@ export function StaffPortal({ onNavigate }) {
         paymentMethod: paymentMethod || 'Cash',
         items: ticket.map((t) => ({ ...t })),
         subtotal: subtotalValue,
-        deliveryFee: 0,
+        deliveryFee: deliveryFeeValue,
         total: totalValue,
         status: 'Pending',
         staffId: activeUid,
@@ -295,6 +346,10 @@ export function StaffPortal({ onNavigate }) {
       setCustomerName('');
       setCustomerPhone('');
       setDiscountValue('');
+      setPosDeliveryDistance('');
+      setPosDeliveryQuote(null);
+      setPosDeliveryPin(null);
+      setPosDeliveryFeeOverride('');
       setCashPaid('');
       setNotes('');
 
@@ -711,6 +766,10 @@ export function StaffPortal({ onNavigate }) {
                     onClick={() => {
                       setTicket([]);
                       setDiscountValue('');
+                      setPosDeliveryDistance('');
+                      setPosDeliveryQuote(null);
+                      setPosDeliveryPin(null);
+                      setPosDeliveryFeeOverride('');
                       setCashPaid('');
                     }}
                     className="text-xs font-bold text-[#FF8A00] hover:underline cursor-pointer"
@@ -803,7 +862,16 @@ export function StaffPortal({ onNavigate }) {
                 <div className="grid grid-cols-2 gap-2">
                   <select
                     value={orderType}
-                    onChange={(e) => setOrderType(e.target.value)}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      setOrderType(nextType);
+                      if (nextType !== 'Phone Delivery') {
+                        setPosDeliveryDistance('');
+                        setPosDeliveryQuote(null);
+                        setPosDeliveryPin(null);
+                        setPosDeliveryFeeOverride('');
+                      }
+                    }}
                     className="px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-xs font-bold text-white focus:outline-none"
                   >
                     <option value="Counter Pickup">Counter Pickup</option>
@@ -836,6 +904,106 @@ export function StaffPortal({ onNavigate }) {
                     })}
                   </div>
                 </div>
+
+                {/* Phone Delivery Distance & Fee Calculator */}
+                {isPhoneDelivery && (
+                  <div className="p-2.5 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-[#B3B3BD] uppercase tracking-wider flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-[#FF8A00]" />
+                        <span>Delivery Fee</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPosMapOpen(true)}
+                        className="px-2 py-0.5 rounded-md bg-[#16161A] border border-[#2A2A32] hover:border-[#FF6B00] text-[10px] font-bold text-[#FF8A00] cursor-pointer"
+                      >
+                        Pick on Map
+                      </button>
+                    </div>
+
+                    {activeDeliveryPresets.length > 0 && (
+                      <select
+                        value=""
+                        onChange={async (e) => {
+                          const preset = activeDeliveryPresets.find((p) => p.id === e.target.value);
+                          if (!preset) return;
+                          try {
+                            const quote = await fetchDeliveryDistanceQuote({
+                              destLat: preset.lat,
+                              destLng: preset.lng,
+                              deliverySettings: activeDeliverySettings,
+                            });
+                            setPosDeliveryPin({ lat: preset.lat, lng: preset.lng, label: preset.name });
+                            setPosDeliveryQuote(quote);
+                            setPosDeliveryDistance(String(quote.distanceKm));
+                            setPosDeliveryFeeOverride('');
+                          } catch {
+                            showNotice('Could not calculate area distance.');
+                          }
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#16161A] border border-[#2A2A32] text-xs font-bold text-white"
+                      >
+                        <option value="">Select quick area preset...</option>
+                        {activeDeliveryPresets.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        placeholder="Distance (km)"
+                        value={posDeliveryDistance}
+                        onChange={(e) => {
+                          const rawKm = e.target.value;
+                          setPosDeliveryDistance(rawKm);
+                          setPosDeliveryFeeOverride('');
+                          if (rawKm === '') {
+                            setPosDeliveryQuote(null);
+                            return;
+                          }
+                          const res = calculateDeliveryFee({
+                            distanceKm: rawKm,
+                            orderType: 'Phone Delivery',
+                            freeRadiusKm: activeDeliverySettings.freeRadiusKm,
+                            baseFeeAfterFree: activeDeliverySettings.baseFeeAfterFree,
+                            extraKmRate: activeDeliverySettings.extraKmRate,
+                            maxDeliveryKm: activeDeliverySettings.maxDeliveryKm,
+                          });
+                          setPosDeliveryQuote({ ...res, isEstimated: false });
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#16161A] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87]"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder={`Fee (${currency})`}
+                        value={
+                          posDeliveryFeeOverride !== ''
+                            ? posDeliveryFeeOverride
+                            : posDeliveryQuote?.withinRange
+                              ? String(posDeliveryQuote.deliveryFeeAed)
+                              : ''
+                        }
+                        onChange={(e) => setPosDeliveryFeeOverride(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#16161A] border border-[#2A2A32] text-xs font-bold text-[#FF8A00] placeholder:text-[#7D7D87]"
+                      />
+                    </div>
+
+                    {posDeliveryQuote && !posDeliveryQuote.withinRange && (
+                      <p className="text-[10px] font-bold text-[#FF8A00]">
+                        {posDeliveryQuote.distanceKm} km exceeds {activeDeliverySettings.maxDeliveryKm} km max radius (enter custom fee above to override).
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Counter Discount Control (Default Direct AED + % Toggle) */}
                 {ticket.length > 0 && (
@@ -940,7 +1108,7 @@ export function StaffPortal({ onNavigate }) {
                   </p>
                 )}
 
-                {discountAmount > 0 && (
+                {(discountAmount > 0 || activePosDeliveryFee > 0) && (
                   <div className="space-y-0.5 text-[11px]">
                     <div className="flex items-center justify-between text-[#B3B3BD]">
                       <span>Subtotal</span>
@@ -948,14 +1116,29 @@ export function StaffPortal({ onNavigate }) {
                         {itemsSubtotal.toFixed(2)} {currency}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-emerald-400 font-bold">
-                      <span>
-                        POS Discount {discountMode === '%' ? `(${discountValue}%)` : ''}
-                      </span>
-                      <span>
-                        -{discountAmount.toFixed(2)} {currency}
-                      </span>
-                    </div>
+                    {discountAmount > 0 && (
+                      <div className="flex items-center justify-between text-emerald-400 font-bold">
+                        <span>
+                          POS Discount {discountMode === '%' ? `(${discountValue}%)` : ''}
+                        </span>
+                        <span>
+                          -{discountAmount.toFixed(2)} {currency}
+                        </span>
+                      </div>
+                    )}
+                    {activePosDeliveryFee > 0 && (
+                      <div className="flex items-center justify-between text-[#B3B3BD]">
+                        <span>
+                          Delivery Fee
+                          {posDeliveryQuote?.distanceKm !== undefined
+                            ? ` (${posDeliveryQuote.distanceKm} km)`
+                            : ''}
+                        </span>
+                        <span className="text-white font-bold">
+                          +{activePosDeliveryFee.toFixed(2)} {currency}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1205,6 +1388,29 @@ export function StaffPortal({ onNavigate }) {
         brandColor={brandColor}
         onClose={() => setReceiptOrder(null)}
       />
+
+      {/* Geoapify Map Picker for Phone Delivery */}
+      <Suspense fallback={null}>
+        <GeoapifyMapPickerModal
+          isOpen={posMapOpen}
+          title="Pin Phone Delivery Location"
+          mode="customer"
+          initialLat={posDeliveryPin?.lat}
+          initialLng={posDeliveryPin?.lng}
+          deliverySettings={activeDeliverySettings}
+          brandColor={brandColor}
+          onClose={() => setPosMapOpen(false)}
+          onConfirm={({ lat, lng, label, quote }) => {
+            setPosDeliveryPin({ lat, lng, label });
+            setPosDeliveryFeeOverride('');
+            if (quote) {
+              setPosDeliveryQuote(quote);
+              setPosDeliveryDistance(String(quote.distanceKm));
+            }
+            setPosMapOpen(false);
+          }}
+        />
+      </Suspense>
     </div>
   );
 }

@@ -57,7 +57,6 @@ export function QuickOrderModal({ payload, onClose, onOpenOrders }) {
   const { item, variant } = payload;
   const brandColor = storeSettings.brandColor || '#E4002B';
   const currency = storeSettings.currency || 'DHS';
-  const configuredDeliveryFee = Math.max(0, roundCurrency(toSafeNumber(storeSettings.deliveryFee, 5)));
 
   const unitPrice = roundCurrency(variant ? toSafeNumber(variant.price, 0) : toSafeNumber(item.price, 0));
   const rawOriginal = roundCurrency(
@@ -65,7 +64,7 @@ export function QuickOrderModal({ payload, onClose, onOpenOrders }) {
   );
   const originalPrice = rawOriginal > unitPrice ? rawOriginal : unitPrice;
   const subtotal = roundCurrency(unitPrice * qty);
-  const activeDeliveryFee = checkout.isDelivery ? configuredDeliveryFee : 0;
+  const activeDeliveryFee = checkout.isDelivery ? checkout.activeDeliveryFee : 0;
   const grandTotal = roundCurrency(subtotal + activeDeliveryFee);
   const itemNum = formatItemNumber(item);
 
@@ -90,6 +89,20 @@ export function QuickOrderModal({ payload, onClose, onOpenOrders }) {
       originalPrice,
     };
 
+    const distanceTag =
+      cleanOrderType === 'Delivery' && details.deliveryQuote?.distanceKm !== undefined
+        ? `[Dist: ${details.deliveryQuote.distanceKm} km${
+            details.deliveryQuote.isEstimated ? ' est' : ''
+          }${
+            details.customerLat !== null && details.customerLng !== null
+              ? ` | Pin: ${Number(details.customerLat).toFixed(5)},${Number(
+                  details.customerLng
+                ).toFixed(5)}`
+              : ''
+          }]`
+        : '';
+    const combinedNotes = [details.notes, distanceTag].filter(Boolean).join(' ').slice(0, 500);
+
     const customerOrderPayload = {
       orderId,
       source: 'customer',
@@ -100,7 +113,7 @@ export function QuickOrderModal({ payload, onClose, onOpenOrders }) {
       orderType: cleanOrderType,
       address: details.address || '',
       landmark: details.landmark || '',
-      notes: details.notes || '',
+      notes: combinedNotes,
       paymentMethod: 'Cash on Delivery',
       items: [orderItem],
       subtotal: Number(details.subtotal),
@@ -122,10 +135,14 @@ export function QuickOrderModal({ payload, onClose, onOpenOrders }) {
       orderType: cleanOrderType,
       address: customerOrderPayload.address,
       landmark: customerOrderPayload.landmark,
-      notes: customerOrderPayload.notes,
+      notes: details.notes || '',
       items: [orderItem],
       subtotal: customerOrderPayload.subtotal,
       deliveryFee: customerOrderPayload.deliveryFee,
+      deliveryDistanceKm: details.deliveryQuote?.distanceKm ?? null,
+      deliveryIsEstimated: Boolean(details.deliveryQuote?.isEstimated),
+      customerLat: details.customerLat ?? null,
+      customerLng: details.customerLng ?? null,
       total: customerOrderPayload.total,
       currency,
     });
@@ -381,7 +398,6 @@ export function QuickOrderModal({ payload, onClose, onOpenOrders }) {
                 formId="quick-whatsapp-form"
                 checkout={checkout}
                 subtotal={subtotal}
-                configuredDeliveryFee={configuredDeliveryFee}
                 currency={currency}
                 brandColor={brandColor}
                 storeInfo={storeSettings}
@@ -395,7 +411,15 @@ export function QuickOrderModal({ payload, onClose, onOpenOrders }) {
           <div className="bg-[#16161A] px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-[#2A2A32] space-y-2 shrink-0">
             {!checkout.isValid && (
               <p className="text-[11px] text-[#B3B3BD] text-center">
-                Complete required fields (<span className="text-[#E4002B] font-bold">*</span>) to enable WhatsApp ordering
+                {checkout.isCalculatingFee ? (
+                  'Calculating road-distance delivery fee...'
+                ) : checkout.errors.range ? (
+                  <span className="text-[#FF8A00] font-bold">{checkout.errors.range}</span>
+                ) : (
+                  <>
+                    Complete required fields (<span className="text-[#E4002B] font-bold">*</span>) to enable WhatsApp ordering
+                  </>
+                )}
               </p>
             )}
             <button

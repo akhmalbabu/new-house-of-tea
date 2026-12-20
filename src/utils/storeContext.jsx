@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { formatItemNumber, sortItemsByNumber } from './whatsapp';
 import { roundCurrency, toSafeNumber } from './pricing';
+import { DEFAULT_DELIVERY_SETTINGS, normalizeDeliverySettings } from '../../shared/deliveryFee.js';
 import {
   ADMIN_EMAIL,
   auth,
@@ -214,6 +215,10 @@ const StoreContext = createContext(null);
 
 export function StoreProvider({ children }) {
   const [storeSettings, setStoreSettings] = useState(() => withoutLegacyPassword());
+  const [deliverySettings, setDeliverySettings] = useState(() =>
+    normalizeDeliverySettings(DEFAULT_DELIVERY_SETTINGS)
+  );
+  const [deliverySettingsError, setDeliverySettingsError] = useState('');
   const [menuItems, setMenuItems] = useState([]);
   const [banners, setBanners] = useState([]);
   const [staffAccounts, setStaffAccounts] = useState([]);
@@ -294,6 +299,22 @@ export function StoreProvider({ children }) {
       }
     );
 
+    const deliveryUnsub = onSnapshot(
+      doc(db, 'settings', 'delivery'),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          setDeliverySettings(normalizeDeliverySettings(snapshot.data()));
+        } else {
+          setDeliverySettings(normalizeDeliverySettings(DEFAULT_DELIVERY_SETTINGS));
+        }
+        setDeliverySettingsError('');
+      },
+      (error) => {
+        setDeliverySettings(normalizeDeliverySettings(DEFAULT_DELIVERY_SETTINGS));
+        setDeliverySettingsError(describeFirebaseError(error));
+      }
+    );
+
     const menuUnsub = onSnapshot(
       collection(db, 'menuItems'),
       (snapshot) => {
@@ -326,6 +347,7 @@ export function StoreProvider({ children }) {
 
     return () => {
       settingsUnsub();
+      deliveryUnsub();
       menuUnsub();
       bannersUnsub();
     };
@@ -633,6 +655,26 @@ export function StoreProvider({ children }) {
     [storeSettings, isAdminLoggedIn, runCloudAction]
   );
 
+  const updateDeliverySettings = useCallback(
+    async (updates) => {
+      const next = normalizeDeliverySettings({ ...deliverySettings, ...updates });
+      setDeliverySettings(next);
+      if (!isAdminLoggedIn || !db) {
+        return { ok: false, error: 'Sign in as admin before updating delivery settings.' };
+      }
+      try {
+        await setDoc(doc(db, 'settings', 'delivery'), next);
+        setDeliverySettingsError('');
+        return { ok: true, settings: next };
+      } catch (error) {
+        const message = describeFirebaseError(error);
+        setDeliverySettingsError(message);
+        return { ok: false, error: message };
+      }
+    },
+    [deliverySettings, isAdminLoggedIn]
+  );
+
   const createStaff = useCallback(
     async (staff) => {
       if (!isAdminLoggedIn || !db) {
@@ -873,6 +915,9 @@ export function StoreProvider({ children }) {
   const value = {
     storeSettings,
     updateStoreSettings,
+    deliverySettings,
+    updateDeliverySettings,
+    deliverySettingsError,
     menuItems,
     addMenuItem,
     updateMenuItem,

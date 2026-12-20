@@ -1,4 +1,5 @@
 import { roundCurrency, toSafeNumber } from './pricing';
+import { isValidCoordinate } from '../../shared/deliveryFee.js';
 
 export function formatOrderTimestamp(date = new Date()) {
   const d = date instanceof Date ? date : new Date(date);
@@ -55,6 +56,10 @@ export function buildWhatsAppOrderText({
   items = [],
   subtotal,
   deliveryFee = 0,
+  deliveryDistanceKm = null,
+  deliveryIsEstimated = false,
+  customerLat = null,
+  customerLng = null,
   total,
   currency = 'DHS',
 }) {
@@ -107,7 +112,11 @@ export function buildWhatsAppOrderText({
   lines.push('━━━━━━━━━━━━━━━━━━━━');
   lines.push('💰 BILL SUMMARY:');
   lines.push(`• Subtotal: ${cleanSubtotal} ${currency}`);
-  lines.push(`• Delivery Fee: ${cleanDeliveryFee} ${currency}`);
+  const distanceNote =
+    isDelivery && Number.isFinite(Number(deliveryDistanceKm)) && Number(deliveryDistanceKm) >= 0
+      ? ` (${Number(deliveryDistanceKm)} km${deliveryIsEstimated ? ' est.' : ''})`
+      : '';
+  lines.push(`• Delivery Fee${distanceNote}: ${cleanDeliveryFee} ${currency}`);
   lines.push(`💵 TOTAL AMOUNT: ${cleanTotal} ${currency}`);
   lines.push('━━━━━━━━━━━━━━━━━━━━');
   lines.push('👤 CUSTOMER DETAILS:');
@@ -116,6 +125,13 @@ export function buildWhatsAppOrderText({
   lines.push(
     `• Address: ${isDelivery ? address?.trim() || 'N/A' : isDineIn ? 'Dine-In' : 'Store Pickup'}`
   );
+  if (isDelivery && isValidCoordinate(customerLat, customerLng)) {
+    lines.push(
+      `• Map Pin: https://maps.google.com/?q=${Number(customerLat).toFixed(6)},${Number(
+        customerLng
+      ).toFixed(6)}`
+    );
+  }
   lines.push(`• Landmark: ${isDelivery && landmark?.trim() ? landmark.trim() : 'N/A'}`);
   lines.push(`• Special Notes: ${notes?.trim() || 'None'}`);
 
