@@ -137,7 +137,6 @@ export function CustomerStorefront({ onNavigate }) {
     return subscribeCustomerOrderHistory(setOrderHistory);
   }, []);
 
-  const searchInputRef = useRef(null);
   const menuSectionRef = useRef(null);
   const toastTimerRef = useRef(null);
   const scrollTimerRef = useRef(null);
@@ -388,7 +387,6 @@ export function CustomerStorefront({ onNavigate }) {
                 <Menu className="w-5 h-5" />
               </button>
               <BrandLogo
-                brandColor={brandColor}
                 storeName={storeSettings.nameEn}
                 nameAr={storeSettings.shortNameAr || storeSettings.nameAr}
               />
@@ -477,7 +475,6 @@ export function CustomerStorefront({ onNavigate }) {
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-[#B3B3BD] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  ref={searchInputRef}
                   type="text"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
@@ -1002,7 +999,6 @@ export function CustomerStorefront({ onNavigate }) {
           <main className="px-4 pt-4 space-y-4 max-w-[680px] mx-auto">
             <div className="app-card p-5 space-y-4">
               <BrandLogo
-                brandColor={brandColor}
                 storeName={storeSettings.nameEn}
                 nameAr={storeSettings.nameAr}
               />
@@ -1264,7 +1260,6 @@ export function CustomerStorefront({ onNavigate }) {
               <div className="px-5 pt-[max(env(safe-area-inset-top),20px)] pb-5 space-y-5 overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <BrandLogo
-                    brandColor={brandColor}
                     storeName={storeSettings.nameEn}
                     nameAr={storeSettings.shortNameAr || storeSettings.nameAr}
                   />

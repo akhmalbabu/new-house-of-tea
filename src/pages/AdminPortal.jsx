@@ -385,7 +385,6 @@ export function AdminPortal({ onNavigate }) {
           <div className="app-card p-6 space-y-5">
             <div className="flex items-center justify-between">
               <BrandLogo
-                brandColor={brandColor}
                 storeName={storeSettings.nameEn}
                 nameAr={storeSettings.shortNameAr}
               />
@@ -477,7 +476,6 @@ export function AdminPortal({ onNavigate }) {
               <span>Live Storefront</span>
             </button>
             <BrandLogo
-              brandColor={brandColor}
               storeName="No-Code Admin Portal"
               nameAr={storeSettings.nameEn}
             />

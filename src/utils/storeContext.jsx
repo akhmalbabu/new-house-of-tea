@@ -662,29 +662,33 @@ export function StoreProvider({ children }) {
     [isAdminLoggedIn, runCloudAction]
   );
 
+  const buildSpecialOfferData = useCallback((raw) => {
+    const dealPrice = roundCurrency(toSafeNumber(raw.price, 0));
+    const rawOrig = roundCurrency(toSafeNumber(raw.originalPrice, 0));
+    return {
+      offerNumber: normalizeOfferNumber(raw.offerNumber),
+      titleEn: String(raw.titleEn || '').trim(),
+      titleAr: String(raw.titleAr || '').trim(),
+      description: String(raw.description || '').trim(),
+      price: dealPrice,
+      ...(rawOrig > dealPrice ? { originalPrice: rawOrig } : {}),
+      image: String(raw.image || ''),
+      badge: String(raw.badge || '').trim(),
+      startDate: String(raw.startDate || '').trim(),
+      endDate: String(raw.endDate || '').trim(),
+      active: Boolean(raw.active),
+      inStock: Boolean(raw.inStock),
+      createdAt: String(raw.createdAt || new Date().toISOString()),
+    };
+  }, []);
+
   const addSpecialOffer = useCallback(
     async (offer) => {
       if (!isAdminLoggedIn || !db) {
         return { ok: false, error: 'Sign in as admin before creating special offers.' };
       }
       const offerId = offer.id || `offer-${Date.now()}`;
-      const dealPrice = roundCurrency(toSafeNumber(offer.price, 0));
-      const rawOrig = roundCurrency(toSafeNumber(offer.originalPrice, 0));
-      const data = {
-        offerNumber: normalizeOfferNumber(offer.offerNumber),
-        titleEn: String(offer.titleEn || '').trim(),
-        titleAr: String(offer.titleAr || '').trim(),
-        description: String(offer.description || '').trim(),
-        price: dealPrice,
-        ...(rawOrig > dealPrice ? { originalPrice: rawOrig } : {}),
-        image: String(offer.image || ''),
-        badge: String(offer.badge || '').trim(),
-        startDate: String(offer.startDate || '').trim(),
-        endDate: String(offer.endDate || '').trim(),
-        active: Boolean(offer.active),
-        inStock: Boolean(offer.inStock),
-        createdAt: String(offer.createdAt || new Date().toISOString()),
-      };
+      const data = buildSpecialOfferData(offer);
       try {
         await setDoc(doc(db, 'specialOffers', offerId), data);
         setSpecialOffersError('');
@@ -695,7 +699,7 @@ export function StoreProvider({ children }) {
         return { ok: false, error: message };
       }
     },
-    [isAdminLoggedIn]
+    [isAdminLoggedIn, buildSpecialOfferData]
   );
 
   const updateSpecialOffer = useCallback(
@@ -707,24 +711,7 @@ export function StoreProvider({ children }) {
       if (!existing) {
         return { ok: false, error: 'Special offer not found.' };
       }
-      const merged = { ...existing, ...updates };
-      const dealPrice = roundCurrency(toSafeNumber(merged.price, 0));
-      const rawOrig = roundCurrency(toSafeNumber(merged.originalPrice, 0));
-      const data = {
-        offerNumber: normalizeOfferNumber(merged.offerNumber),
-        titleEn: String(merged.titleEn || '').trim(),
-        titleAr: String(merged.titleAr || '').trim(),
-        description: String(merged.description || '').trim(),
-        price: dealPrice,
-        ...(rawOrig > dealPrice ? { originalPrice: rawOrig } : {}),
-        image: String(merged.image || ''),
-        badge: String(merged.badge || '').trim(),
-        startDate: String(merged.startDate || '').trim(),
-        endDate: String(merged.endDate || '').trim(),
-        active: Boolean(merged.active),
-        inStock: Boolean(merged.inStock),
-        createdAt: String(merged.createdAt || new Date().toISOString()),
-      };
+      const data = buildSpecialOfferData({ ...existing, ...updates });
       try {
         await setDoc(doc(db, 'specialOffers', String(id)), data);
         setSpecialOffersError('');
@@ -735,7 +722,7 @@ export function StoreProvider({ children }) {
         return { ok: false, error: message };
       }
     },
-    [specialOffers, isAdminLoggedIn]
+    [specialOffers, isAdminLoggedIn, buildSpecialOfferData]
   );
 
   const deleteSpecialOffer = useCallback(
