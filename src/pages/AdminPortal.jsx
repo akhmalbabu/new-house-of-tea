@@ -20,6 +20,7 @@ import {
   Flame,
   Printer,
   MapPin,
+  Sparkles,
 } from 'lucide-react';
 import { CATEGORIES } from '../utils/categories';
 import { useStore } from '../utils/storeContext';
@@ -28,6 +29,7 @@ import { MenuImage } from '../components/MenuImage';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
 import { IncomingOrderBanner } from '../components/IncomingOrderBanner';
 import { AdminDeliveryTab } from '../components/AdminDeliveryTab';
+import { AdminSpecialOffersTab } from '../components/AdminSpecialOffersTab';
 import { useIncomingOrderAlert } from '../utils/useIncomingOrderAlert';
 import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
@@ -68,6 +70,11 @@ export function AdminPortal({ onNavigate }) {
     addBanner,
     updateBanner,
     deleteBanner,
+    specialOffers,
+    specialOffersError,
+    addSpecialOffer,
+    updateSpecialOffer,
+    deleteSpecialOffer,
     staffAccounts,
     createStaff,
     updateStaff,
@@ -520,6 +527,7 @@ export function AdminPortal({ onNavigate }) {
         <div className="max-w-6xl mx-auto mt-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {[
             { id: 'menu', label: `Menu (${menuItems.length})`, icon: UtensilsCrossed },
+            { id: 'special-offers', label: `Special Offers (${specialOffers.length})`, icon: Sparkles },
             { id: 'banners', label: `Offers & Banners (${banners.length})`, icon: Megaphone },
             { id: 'staff', label: `Staff Accounts (${staffAccounts.length})`, icon: Users },
             { id: 'orders', label: `Orders & Sales (${orders.length})`, icon: ClipboardList },
@@ -805,6 +813,20 @@ export function AdminPortal({ onNavigate }) {
             </div>
             )}
           </div>
+        )}
+
+        {/* ================= TAB 2A: SPECIAL OFFERS (1:1 COMBOS) ================= */}
+        {activeTab === 'special-offers' && (
+          <AdminSpecialOffersTab
+            specialOffers={specialOffers}
+            specialOffersError={specialOffersError}
+            onCreateOffer={addSpecialOffer}
+            onUpdateOffer={updateSpecialOffer}
+            onDeleteOffer={deleteSpecialOffer}
+            currency={currency}
+            brandColor={brandColor}
+            notify={notify}
+          />
         )}
 
         {/* ================= TAB 2: PROMO BANNERS ================= */}

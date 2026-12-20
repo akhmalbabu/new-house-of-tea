@@ -35,6 +35,11 @@ import {
   sortItemsByNumber,
 } from '../utils/whatsapp';
 import { getItemPricing, roundCurrency, toSafeNumber } from '../utils/pricing';
+import {
+  getTodayUAE,
+  isSpecialOfferActiveToday,
+  specialOfferToCartItem,
+} from '../utils/specialOffers';
 import { DEFAULT_DELIVERY_SETTINGS, calculateDeliveryFee } from '../../shared/deliveryFee.js';
 import { fetchDeliveryDistanceQuote } from '../utils/deliveryDistance';
 
@@ -49,6 +54,7 @@ export function StaffPortal({ onNavigate }) {
     storeSettings,
     deliverySettings,
     menuItems,
+    specialOffers,
     currentStaff,
     loginStaff,
     logoutStaff,
@@ -94,7 +100,13 @@ export function StaffPortal({ onNavigate }) {
   const [posToast, setPosToast] = useState('');
   const [posError, setPosError] = useState('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const [todayUAE, setTodayUAE] = useState(() => getTodayUAE());
   const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setTodayUAE(getTodayUAE()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const { soundEnabled, toggleSound, testSound, pendingCustomerOrders } =
     useIncomingOrderAlert({
@@ -127,24 +139,46 @@ export function StaffPortal({ onNavigate }) {
     }
   };
 
+  const activeSpecialOfferItems = useMemo(
+    () =>
+      specialOffers
+        .filter((offer) => isSpecialOfferActiveToday(offer, todayUAE))
+        .map((offer) => ({ ...specialOfferToCartItem(offer), category: 'special-offers' })),
+    [specialOffers, todayUAE]
+  );
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return sortItemsByNumber(
-      menuItems.filter((item) => {
-        if (item.visible === false) return false;
-        if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
-        if (!q) return true;
-        const cleanQ = q.replace(/^#/, '');
-        const itemNum = formatItemNumber(item).toLowerCase();
-        return (
-          itemNum.includes(q) ||
-          itemNum.replace(/^#/, '').includes(cleanQ) ||
-          item.nameEn.toLowerCase().includes(q) ||
-          item.nameAr.toLowerCase().includes(q)
-        );
-      })
-    );
-  }, [menuItems, selectedCategory, search]);
+    const matchesSearch = (item) => {
+      if (!q) return true;
+      const cleanQ = q.replace(/^#/, '');
+      const itemNum = formatItemNumber(item).toLowerCase();
+      return (
+        itemNum.includes(q) ||
+        itemNum.replace(/^#/, '').includes(cleanQ) ||
+        item.nameEn.toLowerCase().includes(q) ||
+        item.nameAr.toLowerCase().includes(q)
+      );
+    };
+
+    const matchingSpecials =
+      selectedCategory === 'all' || selectedCategory === 'special-offers'
+        ? activeSpecialOfferItems.filter(matchesSearch)
+        : [];
+
+    const regularItems =
+      selectedCategory === 'special-offers'
+        ? []
+        : sortItemsByNumber(
+            menuItems.filter((item) => {
+              if (item.visible === false) return false;
+              if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
+              return matchesSearch(item);
+            })
+          );
+
+    return [...matchingSpecials, ...regularItems];
+  }, [activeSpecialOfferItems, menuItems, selectedCategory, search]);
 
   const itemsSubtotal = useMemo(
     () =>
@@ -638,7 +672,18 @@ export function StaffPortal({ onNavigate }) {
               </div>
 
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                {CATEGORIES.map((c) => {
+                {[
+                  CATEGORIES[0],
+                  ...(activeSpecialOfferItems.length > 0
+                    ? [
+                        {
+                          id: 'special-offers',
+                          nameEn: `Special Offers (${activeSpecialOfferItems.length})`,
+                        },
+                      ]
+                    : []),
+                  ...CATEGORIES.slice(1),
+                ].map((c) => {
                   const active = selectedCategory === c.id;
                   return (
                     <button

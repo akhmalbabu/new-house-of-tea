@@ -15,7 +15,6 @@ import {
   MessageCircle,
   ShieldCheck,
   Users,
-  ChevronRight,
   Sparkles,
   Check,
   Flame,
@@ -37,6 +36,13 @@ import { QuickOrderModal } from '../components/QuickOrderModal';
 import { CustomerBillModal } from '../components/CustomerBillModal';
 import { MenuImage } from '../components/MenuImage';
 import { ProductCard } from '../components/ProductCard';
+import { SpecialOfferCard } from '../components/SpecialOfferCard';
+import {
+  getTodayUAE,
+  isSpecialOfferActiveToday,
+  normalizeOfferNumber,
+  specialOfferToCartItem,
+} from '../utils/specialOffers';
 import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
 
@@ -91,6 +97,7 @@ export function CustomerStorefront({ onNavigate }) {
     storeSettings,
     menuItems,
     banners,
+    specialOffers,
     cart,
     cartCount,
     cartTotal,
@@ -117,14 +124,20 @@ export function CustomerStorefront({ onNavigate }) {
   const [orderHistory, setOrderHistory] = useState(readCustomerOrderHistory);
   const [selectedBillOrder, setSelectedBillOrder] = useState(null);
   const [toast, setToast] = useState(null);
-  const [activeBannerIdx, setActiveBannerIdx] = useState(0);
+  const [todayUAE, setTodayUAE] = useState(() => getTodayUAE());
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTodayUAE(getTodayUAE());
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     return subscribeCustomerOrderHistory(setOrderHistory);
   }, []);
 
   const searchInputRef = useRef(null);
-  const bannerScrollRef = useRef(null);
   const menuSectionRef = useRef(null);
   const toastTimerRef = useRef(null);
   const scrollTimerRef = useRef(null);
@@ -156,6 +169,11 @@ export function CustomerStorefront({ onNavigate }) {
   const activeBanners = useMemo(
     () => banners.filter((b) => b.active !== false),
     [banners]
+  );
+
+  const activeSpecialOffers = useMemo(
+    () => specialOffers.filter((offer) => isSpecialOfferActiveToday(offer, todayUAE)),
+    [specialOffers, todayUAE]
   );
 
   const visibleItems = useMemo(
@@ -309,6 +327,23 @@ export function CustomerStorefront({ onNavigate }) {
     [menuItems, addToCart, showToastMsg]
   );
 
+  const handleSpecialOfferAddToCart = useCallback(
+    (offer) => {
+      const cartItem = specialOfferToCartItem(offer);
+      addToCart(cartItem, null, 1);
+      showToastMsg(`Added [${normalizeOfferNumber(offer.offerNumber)}] ${offer.titleEn}`);
+    },
+    [addToCart, showToastMsg]
+  );
+
+  const handleSpecialOfferOrderNow = useCallback(
+    (offer) => {
+      const cartItem = specialOfferToCartItem(offer);
+      openQuickWhatsAppModal(cartItem, null, 1);
+    },
+    [openQuickWhatsAppModal]
+  );
+
   const handleBannerOrderNow = (banner) => {
     if (banner.targetItemId) {
       const targetItem = visibleItems.find((i) => i.id === banner.targetItemId);
@@ -322,23 +357,6 @@ export function CustomerStorefront({ onNavigate }) {
       setSelectedCategory(banner.targetCategory);
       menuSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  };
-
-  const handleBannerScroll = () => {
-    const el = bannerScrollRef.current;
-    if (!el) return;
-    const width = el.clientWidth;
-    if (width > 0) {
-      const idx = Math.round(el.scrollLeft / width);
-      setActiveBannerIdx(idx);
-    }
-  };
-
-  const scrollToBanner = (idx) => {
-    const el = bannerScrollRef.current;
-    if (!el) return;
-    el.scrollTo({ left: idx * el.clientWidth, behavior: 'smooth' });
-    setActiveBannerIdx(idx);
   };
 
   const handleBottomTab = (tab) => {
@@ -542,82 +560,65 @@ export function CustomerStorefront({ onNavigate }) {
                 {cloudError}
               </div>
             )}
-            {/* Hero Promo Banner Carousel */}
-            {activeTab === 'home' && !debouncedQuery && isLoading && (
-              <section aria-label="Loading promotions">
-                <BannerSkeleton />
-              </section>
-            )}
-            {activeTab === 'home' && !debouncedQuery && !isLoading && activeBanners.length > 0 && (
-              <section aria-label="Promotions">
-                <div
-                  ref={bannerScrollRef}
-                  onScroll={handleBannerScroll}
-                  className="flex overflow-x-auto overscroll-x-contain snap-x snap-mandatory no-scrollbar rounded-[20px] shadow-xl border border-[#2A2A32]"
-                >
-                  {activeBanners.map((banner, bannerIdx) => (
-                    <div
-                      key={banner.id}
-                      className={`min-w-full snap-center bg-gradient-to-br ${
-                        banner.bgGradient || 'from-[#E4002B] via-[#C90A24] to-[#FF6B00]'
-                      } text-white p-4 sm:p-6 flex items-center justify-between gap-3 sm:gap-4 relative overflow-hidden`}
-                    >
-                      <div className="z-10 flex-1 space-y-2 min-w-0">
-                        {banner.badge && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/45 text-[10px] font-extrabold tracking-wider uppercase border border-white/15">
-                            <Sparkles className="w-3 h-3 text-[#FF8A00]" />
-                            {banner.badge}
-                          </span>
-                        )}
-                        <h2 className="text-base sm:text-2xl font-extrabold leading-tight">
-                          {banner.titleEn}
-                        </h2>
-                        {banner.titleAr && (
-                          <p dir="rtl" className="font-arabic text-xs sm:text-sm text-white/95 font-semibold text-right">
-                            {banner.titleAr}
-                          </p>
-                        )}
-                        <p className="text-[11px] sm:text-sm text-white/85 line-clamp-2 max-w-[420px]">
-                          {banner.subtitleEn}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => handleBannerOrderNow(banner)}
-                          className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0B0B0D] text-white font-extrabold text-xs border border-white/20 active:scale-95 transition-transform cursor-pointer"
-                        >
-                          <span>{banner.ctaText || 'Order Now'}</span>
-                          <ChevronRight className="w-3.5 h-3.5 text-[#FF8A00]" />
-                        </button>
-                      </div>
 
-                      <div className="w-24 aspect-[3/4] sm:w-36 rounded-2xl overflow-hidden bg-neutral-900 shrink-0 border border-white/20">
-                        <MenuImage
-                          src={banner.image}
-                          alt={banner.titleEn}
-                          eager={bannerIdx === 0}
-                          wrapperClassName="w-full h-full"
-                        />
-                      </div>
+            {/* SPECIAL OFFERS (1:1 Daily & Weekend Combos — directly above Categories, auto-hidden if 0 active) */}
+            {!debouncedQuery && activeSpecialOffers.length > 0 && (
+              <section aria-label="Special Offers" className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0 shadow-md"
+                      style={{
+                        background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
+                      }}
+                    >
+                      <Sparkles className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="text-sm sm:text-base font-extrabold text-white tracking-tight truncate">
+                        Special Offers{' '}
+                        <span dir="rtl" className="font-arabic text-xs text-[#FF8A00] font-semibold mr-1">
+                          عروض خاصة
+                        </span>
+                      </h2>
+                      <p className="text-[11px] text-[#B3B3BD] truncate">
+                        Daily &amp; Weekend Combos • Limited validity
+                      </p>
                     </div>
-                  ))}
+                  </div>
+                  <span className="shrink-0 px-2.5 py-1 rounded-full bg-[#16161A] border border-[#FF6B00]/50 text-[#FF8A00] text-[11px] font-extrabold">
+                    {activeSpecialOffers.length}{' '}
+                    {activeSpecialOffers.length === 1 ? 'Offer' : 'Offers'}
+                  </span>
                 </div>
 
-                {activeBanners.length > 1 && (
-                  <div className="flex items-center justify-center gap-1.5 mt-2.5">
-                    {activeBanners.map((b, i) => (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => scrollToBanner(i)}
-                        aria-label={`Slide ${i + 1}`}
-                        className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                          activeBannerIdx === i ? 'w-5' : 'w-1.5 bg-[#2A2A32]'
-                        }`}
-                        style={
-                          activeBannerIdx === i
-                            ? { background: `linear-gradient(90deg, ${brandColor}, #FF6B00)` }
-                            : undefined
-                        }
+                {activeSpecialOffers.length === 1 ? (
+                  <div className="max-w-[400px]">
+                    <SpecialOfferCard
+                      offer={activeSpecialOffers[0]}
+                      todayUAE={todayUAE}
+                      eager
+                      inCartQty={itemQtyInCart[`sp-${activeSpecialOffers[0].id}`] || 0}
+                      brandColor={brandColor}
+                      currency={currency}
+                      onAddToCart={handleSpecialOfferAddToCart}
+                      onOrderNow={handleSpecialOfferOrderNow}
+                    />
+                  </div>
+                ) : (
+                  <div className="flex overflow-x-auto overscroll-x-contain snap-x snap-mandatory no-scrollbar gap-3.5 pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:overflow-visible sm:grid sm:grid-cols-2 lg:grid-cols-3">
+                    {activeSpecialOffers.map((offer, idx) => (
+                      <SpecialOfferCard
+                        key={offer.id}
+                        offer={offer}
+                        todayUAE={todayUAE}
+                        eager={idx < 2}
+                        inCartQty={itemQtyInCart[`sp-${offer.id}`] || 0}
+                        brandColor={brandColor}
+                        currency={currency}
+                        onAddToCart={handleSpecialOfferAddToCart}
+                        onOrderNow={handleSpecialOfferOrderNow}
+                        className="w-[84vw] max-w-[360px] shrink-0 snap-start sm:w-auto sm:max-w-none"
                       />
                     ))}
                   </div>
@@ -805,12 +806,29 @@ export function CustomerStorefront({ onNavigate }) {
           <main className="px-4 pt-4 space-y-5">
             <div className="space-y-1">
               <h2 className="text-lg font-extrabold text-white">
-                🔥 Hot Offers & Bestsellers
+                🔥 Special Combos &amp; Offers
               </h2>
               <p className="text-xs text-[#B3B3BD]">
-                Active meal discounts, family packs, and popular Zinker combos.
+                Active special combo posters, meal discounts, and popular combos.
               </p>
             </div>
+
+            {activeSpecialOffers.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {activeSpecialOffers.map((offer) => (
+                  <SpecialOfferCard
+                    key={`tab-sp-${offer.id}`}
+                    offer={offer}
+                    todayUAE={todayUAE}
+                    inCartQty={itemQtyInCart[`sp-${offer.id}`] || 0}
+                    brandColor={brandColor}
+                    currency={currency}
+                    onAddToCart={handleSpecialOfferAddToCart}
+                    onOrderNow={handleSpecialOfferOrderNow}
+                  />
+                ))}
+              </div>
+            )}
 
             {isLoading ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

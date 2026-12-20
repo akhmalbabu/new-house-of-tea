@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { formatItemNumber, sortItemsByNumber } from './whatsapp';
 import { roundCurrency, toSafeNumber } from './pricing';
 import { DEFAULT_DELIVERY_SETTINGS, normalizeDeliverySettings } from '../../shared/deliveryFee.js';
+import { normalizeOfferNumber, sortSpecialOffers } from './specialOffers';
 import {
   ADMIN_EMAIL,
   auth,
@@ -221,6 +222,8 @@ export function StoreProvider({ children }) {
   const [deliverySettingsError, setDeliverySettingsError] = useState('');
   const [menuItems, setMenuItems] = useState([]);
   const [banners, setBanners] = useState([]);
+  const [specialOffers, setSpecialOffers] = useState([]);
+  const [specialOffersError, setSpecialOffersError] = useState('');
   const [staffAccounts, setStaffAccounts] = useState([]);
   const [orders, setOrders] = useState([]);
   const [cart, setCart] = useState(readCart);
@@ -345,11 +348,26 @@ export function StoreProvider({ children }) {
       }
     );
 
+    const specialOffersUnsub = onSnapshot(
+      collection(db, 'specialOffers'),
+      (snapshot) => {
+        setSpecialOffers(
+          sortSpecialOffers(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })))
+        );
+        setSpecialOffersError('');
+      },
+      (error) => {
+        setSpecialOffers([]);
+        setSpecialOffersError(describeFirebaseError(error));
+      }
+    );
+
     return () => {
       settingsUnsub();
       deliveryUnsub();
       menuUnsub();
       bannersUnsub();
+      specialOffersUnsub();
     };
   }, [reportCloudError]);
 
@@ -644,6 +662,100 @@ export function StoreProvider({ children }) {
     [isAdminLoggedIn, runCloudAction]
   );
 
+  const addSpecialOffer = useCallback(
+    async (offer) => {
+      if (!isAdminLoggedIn || !db) {
+        return { ok: false, error: 'Sign in as admin before creating special offers.' };
+      }
+      const offerId = offer.id || `offer-${Date.now()}`;
+      const dealPrice = roundCurrency(toSafeNumber(offer.price, 0));
+      const rawOrig = roundCurrency(toSafeNumber(offer.originalPrice, 0));
+      const data = {
+        offerNumber: normalizeOfferNumber(offer.offerNumber),
+        titleEn: String(offer.titleEn || '').trim(),
+        titleAr: String(offer.titleAr || '').trim(),
+        description: String(offer.description || '').trim(),
+        price: dealPrice,
+        ...(rawOrig > dealPrice ? { originalPrice: rawOrig } : {}),
+        image: String(offer.image || ''),
+        badge: String(offer.badge || '').trim(),
+        startDate: String(offer.startDate || '').trim(),
+        endDate: String(offer.endDate || '').trim(),
+        active: Boolean(offer.active),
+        inStock: Boolean(offer.inStock),
+        createdAt: String(offer.createdAt || new Date().toISOString()),
+      };
+      try {
+        await setDoc(doc(db, 'specialOffers', offerId), data);
+        setSpecialOffersError('');
+        return { ok: true, offer: { id: offerId, ...data } };
+      } catch (error) {
+        const message = describeFirebaseError(error);
+        setSpecialOffersError(message);
+        return { ok: false, error: message };
+      }
+    },
+    [isAdminLoggedIn]
+  );
+
+  const updateSpecialOffer = useCallback(
+    async (id, updates) => {
+      if (!isAdminLoggedIn || !db) {
+        return { ok: false, error: 'Sign in as admin before updating special offers.' };
+      }
+      const existing = specialOffers.find((entry) => entry.id === id);
+      if (!existing) {
+        return { ok: false, error: 'Special offer not found.' };
+      }
+      const merged = { ...existing, ...updates };
+      const dealPrice = roundCurrency(toSafeNumber(merged.price, 0));
+      const rawOrig = roundCurrency(toSafeNumber(merged.originalPrice, 0));
+      const data = {
+        offerNumber: normalizeOfferNumber(merged.offerNumber),
+        titleEn: String(merged.titleEn || '').trim(),
+        titleAr: String(merged.titleAr || '').trim(),
+        description: String(merged.description || '').trim(),
+        price: dealPrice,
+        ...(rawOrig > dealPrice ? { originalPrice: rawOrig } : {}),
+        image: String(merged.image || ''),
+        badge: String(merged.badge || '').trim(),
+        startDate: String(merged.startDate || '').trim(),
+        endDate: String(merged.endDate || '').trim(),
+        active: Boolean(merged.active),
+        inStock: Boolean(merged.inStock),
+        createdAt: String(merged.createdAt || new Date().toISOString()),
+      };
+      try {
+        await setDoc(doc(db, 'specialOffers', String(id)), data);
+        setSpecialOffersError('');
+        return { ok: true, offer: { id: String(id), ...data } };
+      } catch (error) {
+        const message = describeFirebaseError(error);
+        setSpecialOffersError(message);
+        return { ok: false, error: message };
+      }
+    },
+    [specialOffers, isAdminLoggedIn]
+  );
+
+  const deleteSpecialOffer = useCallback(
+    async (id) => {
+      if (!isAdminLoggedIn || !db) {
+        return { ok: false, error: 'Sign in as admin before deleting special offers.' };
+      }
+      try {
+        await deleteDoc(doc(db, 'specialOffers', String(id)));
+        setSpecialOffersError('');
+        return { ok: true };
+      } catch (error) {
+        const message = describeFirebaseError(error);
+        setSpecialOffersError(message);
+        return { ok: false, error: message };
+      }
+    },
+    [isAdminLoggedIn]
+  );
+
   const updateStoreSettings = useCallback(
     (updates) => {
       const next = withoutLegacyPassword({ ...storeSettings, ...updates });
@@ -929,6 +1041,11 @@ export function StoreProvider({ children }) {
     addBanner,
     updateBanner,
     deleteBanner,
+    specialOffers,
+    specialOffersError,
+    addSpecialOffer,
+    updateSpecialOffer,
+    deleteSpecialOffer,
     staffAccounts,
     createStaff,
     updateStaff,

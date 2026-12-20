@@ -1,4 +1,4 @@
-import { roundCurrency, toSafeNumber } from './pricing';
+import { roundCurrency, toSafeNumber } from './pricing.js';
 import { isValidCoordinate } from '../../shared/deliveryFee.js';
 
 export function formatOrderTimestamp(date = new Date()) {
