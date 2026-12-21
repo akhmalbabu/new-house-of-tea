@@ -18,6 +18,7 @@ import {
   getTodayUAE,
   normalizeOfferNumber,
 } from '../utils/specialOffers';
+import { IMAGE_UPLOAD_PRESETS, optimizeImageFile } from '../utils/imageOptimizer';
 import { roundCurrency, toSafeNumber } from '../utils/pricing';
 
 const BADGE_PRESETS = ['Weekend Special', 'Today Only', 'Combo Deal', 'Limited Offer'];
@@ -52,6 +53,7 @@ export function AdminSpecialOffersTab({
   const [isNewOffer, setIsNewOffer] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
+  const [imageInfo, setImageInfo] = useState('');
   const [formError, setFormError] = useState('');
   const uploadSeqRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -67,6 +69,7 @@ export function AdminSpecialOffersTab({
     const nextIdx = specialOffers.length + 1;
     uploadSeqRef.current += 1;
     setIsProcessingImage(false);
+    setImageInfo('');
     setFormError('');
     setEditingOffer({
       offerNumber: `SP${String(nextIdx).padStart(2, '0')}`,
@@ -88,6 +91,7 @@ export function AdminSpecialOffersTab({
   const openEditOfferModal = (offer) => {
     uploadSeqRef.current += 1;
     setIsProcessingImage(false);
+    setImageInfo('');
     setFormError('');
     setEditingOffer({
       ...offer,
@@ -97,8 +101,8 @@ export function AdminSpecialOffersTab({
     setIsNewOffer(false);
   };
 
-  // Compress uploaded 1:1 poster image cleanly to fit Firestore rules & doc limits.
-  const handlePosterUpload = (e) => {
+  // Auto-convert & compress uploaded 1:1 poster to WebP (<= 180 KB, max 800x800).
+  const handlePosterUpload = async (e) => {
     const input = e.target;
     const file = input.files?.[0];
     input.value = '';
@@ -106,70 +110,26 @@ export function AdminSpecialOffersTab({
 
     const seq = ++uploadSeqRef.current;
     setIsProcessingImage(true);
+    setImageInfo('');
     setFormError('');
 
-    const reader = new FileReader();
-    reader.onerror = () => {
+    try {
+      const result = await optimizeImageFile(file, IMAGE_UPLOAD_PRESETS.specialOffer);
       if (!isMountedRef.current || uploadSeqRef.current !== seq) return;
-      setIsProcessingImage(false);
-      setFormError('Could not read the selected image file. Please try another photo.');
-    };
-    reader.onload = () => {
+      const nowIso = new Date().toISOString();
+      setEditingOffer((p) => (p ? { ...p, image: result.dataUrl, updatedAt: nowIso } : p));
+      const fmtLabel = result.fallbackUsed ? 'JPEG fallback' : 'WebP';
+      setImageInfo(
+        `${fmtLabel} • ${(result.bytes / 1024).toFixed(1)} KB • ${result.width}×${result.height}`
+      );
+    } catch (error) {
       if (!isMountedRef.current || uploadSeqRef.current !== seq) return;
-      if (typeof reader.result !== 'string') {
+      setFormError(error?.message || 'Could not convert poster image to WebP.');
+    } finally {
+      if (isMountedRef.current && uploadSeqRef.current === seq) {
         setIsProcessingImage(false);
-        return;
       }
-      const img = new Image();
-      img.onerror = () => {
-        if (!isMountedRef.current || uploadSeqRef.current !== seq) return;
-        setIsProcessingImage(false);
-        setFormError('Selected file could not be decoded as an image.');
-      };
-      img.onload = () => {
-        if (!isMountedRef.current || uploadSeqRef.current !== seq) return;
-        const attempts = [
-          [800, 0.82],
-          [800, 0.7],
-          [640, 0.68],
-          [512, 0.62],
-          [420, 0.56],
-        ];
-        const largest = Math.max(img.width, img.height);
-        let compressed = '';
-
-        for (const [maxSide, quality] of attempts) {
-          const scale = largest > maxSide ? maxSide / largest : 1;
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(img.width * scale));
-          canvas.height = Math.max(1, Math.round(img.height * scale));
-          const ctx = canvas.getContext('2d');
-          if (!ctx) break;
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          compressed = canvas.toDataURL('image/jpeg', quality);
-          if (compressed.length <= 450_000) {
-            break;
-          }
-        }
-
-        if (!compressed && reader.result.length <= MAX_OFFER_IMAGE_LENGTH) {
-          compressed = reader.result;
-        }
-
-        if (!compressed || compressed.length > MAX_OFFER_IMAGE_LENGTH) {
-          setIsProcessingImage(false);
-          setFormError(
-            'Image exceeds Firestore 480 KB limit even after compression. Please use a smaller photo or image URL.'
-          );
-          return;
-        }
-
-        setEditingOffer((p) => (p ? { ...p, image: compressed, updatedAt: '' } : p));
-        setIsProcessingImage(false);
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   const setWeekendDates = () => {
@@ -687,7 +647,7 @@ export function AdminSpecialOffersTab({
                     <label className="px-3 py-1.5 rounded-full bg-[#16161A] border border-[#2A2A32] hover:border-[#FF6B00] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer">
                       <Upload className="w-3.5 h-3.5 text-[#FF8A00]" />
                       <span>
-                        {isProcessingImage ? 'Compressing Photo...' : 'Upload 1:1 Poster Photo'}
+                        {isProcessingImage ? 'Converting to WebP...' : 'Upload 1:1 Poster (Auto WebP)'}
                       </span>
                       <input
                         type="file"
@@ -696,9 +656,15 @@ export function AdminSpecialOffersTab({
                         onChange={handlePosterUpload}
                       />
                     </label>
-                    <p className="text-[10px] text-[#B3B3BD]">
-                      Displayed cleanly inside a full 1:1 (`aspect-square`) card with zero cropping.
-                    </p>
+                    {imageInfo ? (
+                      <p className="text-[10px] font-bold text-emerald-400">
+                        Converted: {imageInfo}
+                      </p>
+                    ) : (
+                      <p className="text-[10px] text-[#B3B3BD]">
+                        Auto-converts PNG/JPG/WebP to 1:1 WebP (max 800×800, ≤ 180 KB) with clean framing.
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

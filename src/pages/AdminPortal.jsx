@@ -33,6 +33,8 @@ import { AdminSpecialOffersTab } from '../components/AdminSpecialOffersTab';
 import { useIncomingOrderAlert } from '../utils/useIncomingOrderAlert';
 import { formatItemNumber, formatOrderTimestamp, sortItemsByNumber } from '../utils/whatsapp';
 import { getItemPricing, isHotOfferItem, roundCurrency, toSafeNumber } from '../utils/pricing';
+import { IMAGE_UPLOAD_PRESETS, optimizeImageFile } from '../utils/imageOptimizer';
+import { getOfferImageUrl } from '../utils/specialOffers';
 
 const BADGE_OPTIONS = ['', 'BESTSELLER', 'POPULAR', 'FAMILY PACK', 'SPECIAL'];
 
@@ -128,9 +130,15 @@ export function AdminPortal({ onNavigate }) {
   const [menuCatFilter, setMenuCatFilter] = useState('all');
   const [editingItem, setEditingItem] = useState(null);
   const [isNewItem, setIsNewItem] = useState(false);
+  const [isUploadingItemImage, setIsUploadingItemImage] = useState(false);
+  const [itemImageInfo, setItemImageInfo] = useState('');
+  const [itemImageError, setItemImageError] = useState('');
 
   const [editingBanner, setEditingBanner] = useState(null);
   const [isNewBanner, setIsNewBanner] = useState(false);
+  const [isUploadingBannerImage, setIsUploadingBannerImage] = useState(false);
+  const [bannerImageInfo, setBannerImageInfo] = useState('');
+  const [bannerImageError, setBannerImageError] = useState('');
 
   const [editingStaff, setEditingStaff] = useState(null);
   const [isNewStaff, setIsNewStaff] = useState(false);
@@ -141,6 +149,9 @@ export function AdminPortal({ onNavigate }) {
   const [settingsDraft, setSettingsDraft] = useState(storeSettings);
   const [receiptOrder, setReceiptOrder] = useState(null);
   const toastTimerRef = useRef(null);
+  const itemUploadSeqRef = useRef(0);
+  const bannerUploadSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
 
   const { soundEnabled, toggleSound, testSound, pendingCustomerOrders } =
     useIncomingOrderAlert({
@@ -150,7 +161,13 @@ export function AdminPortal({ onNavigate }) {
       currency,
     });
 
-  useEffect(() => () => clearTimeout(toastTimerRef.current), []);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (activeTab !== 'settings') {
@@ -212,41 +229,54 @@ export function AdminPortal({ onNavigate }) {
     [filteredOrders]
   );
 
-  // Compress uploaded photos via HTML5 Canvas (max width 600px, JPEG 0.75) to keep Firestore documents fast and compact
-  const handleFileUpload = (e, onSuccess) => {
-    const file = e.target.files?.[0];
+  // Auto-convert uploaded menu & banner images into compressed WebP before saving.
+  const handleOptimizedUpload = async (
+    e,
+    { preset, seqRef, setUploading, setInfo, setError, onSuccess }
+  ) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') return;
-      const img = new Image();
-      img.onload = () => {
-        const maxWidth = 600;
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          onSuccess(reader.result);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.75);
-        onSuccess(compressed);
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
+
+    const seq = ++seqRef.current;
+    setUploading(true);
+    setInfo('');
+    setError('');
+
+    try {
+      const result = await optimizeImageFile(file, preset);
+      if (!isMountedRef.current || seqRef.current !== seq) return;
+      onSuccess(result.dataUrl);
+      const fmtLabel = result.fallbackUsed ? 'JPEG fallback' : 'WebP';
+      setInfo(`${fmtLabel} • ${(result.bytes / 1024).toFixed(1)} KB • ${result.width}×${result.height}`);
+    } catch (error) {
+      if (!isMountedRef.current || seqRef.current !== seq) return;
+      const msg = error?.message || 'Could not convert image to WebP.';
+      setError(msg);
+      notify(msg);
+    } finally {
+      if (isMountedRef.current && seqRef.current === seq) {
+        setUploading(false);
+      }
+    }
   };
 
   const openNewItemModal = () => {
     const nextNum = `#${String(menuItems.length + 1).padStart(2, '0')}`;
+    itemUploadSeqRef.current += 1;
+    setIsUploadingItemImage(false);
+    setItemImageInfo('');
+    setItemImageError('');
     setEditingItem({ ...EMPTY_ITEM, itemNumber: nextNum });
     setIsNewItem(true);
   };
 
   const openEditItemModal = (item) => {
+    itemUploadSeqRef.current += 1;
+    setIsUploadingItemImage(false);
+    setItemImageInfo('');
+    setItemImageError('');
     setEditingItem({
       ...item,
       itemNumber: formatItemNumber(item),
@@ -262,7 +292,7 @@ export function AdminPortal({ onNavigate }) {
 
   const saveItemForm = (e) => {
     e.preventDefault();
-    if (!editingItem) return;
+    if (!editingItem || isUploadingItemImage) return;
 
     const cleanVariants = (editingItem.variants || [])
       .filter((v) => v.label.trim() !== '')
@@ -281,11 +311,22 @@ export function AdminPortal({ onNavigate }) {
     const baseOrig = Number(editingItem.originalPrice) || 0;
     const normalizedItemNumber = formatItemNumber(editingItem.itemNumber);
 
+    const prevItem = !isNewItem ? menuItems.find((i) => i.id === editingItem.id) : null;
+    const rawImg = String(editingItem.image || '').trim();
+    const resolvedImage =
+      rawImg &&
+      !rawImg.startsWith('data:') &&
+      !rawImg.startsWith('blob:') &&
+      rawImg !== prevItem?.image
+        ? getOfferImageUrl(rawImg, Date.now())
+        : rawImg;
+
     const payload = {
       ...editingItem,
       itemNumber: normalizedItemNumber,
       nameEn: editingItem.nameEn.trim(),
       nameAr: editingItem.nameAr.trim(),
+      image: resolvedImage,
       price: baseDeal,
       originalPrice: baseOrig > baseDeal ? baseOrig : 0,
       isOfferPinned: Boolean(editingItem.isOfferPinned),
@@ -304,12 +345,22 @@ export function AdminPortal({ onNavigate }) {
 
   const saveBannerForm = (e) => {
     e.preventDefault();
-    if (!editingBanner) return;
+    if (!editingBanner || isUploadingBannerImage) return;
+    const prevBanner = !isNewBanner ? banners.find((b) => b.id === editingBanner.id) : null;
+    const rawImg = String(editingBanner.image || '').trim();
+    const resolvedImage =
+      rawImg &&
+      !rawImg.startsWith('data:') &&
+      !rawImg.startsWith('blob:') &&
+      rawImg !== prevBanner?.image
+        ? getOfferImageUrl(rawImg, Date.now())
+        : rawImg;
+    const payload = { ...editingBanner, image: resolvedImage };
     if (isNewBanner) {
-      addBanner(editingBanner);
+      addBanner(payload);
       notify('New promo banner added');
     } else {
-      updateBanner(editingBanner.id, editingBanner);
+      updateBanner(payload.id, payload);
       notify('Promo banner updated');
     }
     setEditingBanner(null);
@@ -846,6 +897,10 @@ export function AdminPortal({ onNavigate }) {
               <button
                 type="button"
                 onClick={() => {
+                  bannerUploadSeqRef.current += 1;
+                  setIsUploadingBannerImage(false);
+                  setBannerImageInfo('');
+                  setBannerImageError('');
                   setEditingBanner({
                     titleEn: '',
                     titleAr: '',
@@ -911,6 +966,10 @@ export function AdminPortal({ onNavigate }) {
                       <button
                         type="button"
                         onClick={() => {
+                          bannerUploadSeqRef.current += 1;
+                          setIsUploadingBannerImage(false);
+                          setBannerImageInfo('');
+                          setBannerImageError('');
                           setEditingBanner({ ...b });
                           setIsNewBanner(false);
                         }}
@@ -1708,15 +1767,23 @@ export function AdminPortal({ onNavigate }) {
                     <div className="flex flex-wrap gap-1.5">
                       <label className="px-2.5 py-1 rounded-full bg-[#16161A] border border-[#2A2A32] text-white font-bold inline-flex items-center gap-1 cursor-pointer">
                         <Upload className="w-3 h-3 text-[#FF8A00]" />
-                        <span>Upload Photo</span>
+                        <span>
+                          {isUploadingItemImage ? 'Converting...' : 'Upload Photo (WebP)'}
+                        </span>
                         <input
                           type="file"
                           accept="image/*"
                           className="hidden"
                           onChange={(e) =>
-                            handleFileUpload(e, (url) =>
-                              setEditingItem((p) => ({ ...p, image: url }))
-                            )
+                            handleOptimizedUpload(e, {
+                              preset: IMAGE_UPLOAD_PRESETS.menuItem,
+                              seqRef: itemUploadSeqRef,
+                              setUploading: setIsUploadingItemImage,
+                              setInfo: setItemImageInfo,
+                              setError: setItemImageError,
+                              onSuccess: (url) =>
+                                setEditingItem((p) => (p ? { ...p, image: url } : p)),
+                            })
                           }
                         />
                       </label>
@@ -1724,6 +1791,8 @@ export function AdminPortal({ onNavigate }) {
                         value=""
                         onChange={(e) => {
                           if (e.target.value) {
+                            setItemImageInfo('');
+                            setItemImageError('');
                             setEditingItem((p) => ({ ...p, image: e.target.value }));
                           }
                         }}
@@ -1737,6 +1806,14 @@ export function AdminPortal({ onNavigate }) {
                         ))}
                       </select>
                     </div>
+                    {itemImageInfo && (
+                      <p className="text-[10px] font-bold text-emerald-400">
+                        Converted: {itemImageInfo}
+                      </p>
+                    )}
+                    {itemImageError && (
+                      <p className="text-[10px] font-bold text-[#FF8A00]">{itemImageError}</p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1752,12 +1829,17 @@ export function AdminPortal({ onNavigate }) {
               </button>
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-full text-white text-xs font-extrabold cursor-pointer"
+                disabled={isUploadingItemImage}
+                className="px-6 py-2.5 rounded-full text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
                 style={{
                   background: `linear-gradient(135deg, ${brandColor}, #FF6B00)`,
                 }}
               >
-                {isNewItem ? 'Add Item Live' : 'Save Changes'}
+                {isUploadingItemImage
+                  ? 'Converting WebP...'
+                  : isNewItem
+                    ? 'Add Item Live'
+                    : 'Save Changes'}
               </button>
             </div>
           </form>
@@ -1825,17 +1907,76 @@ export function AdminPortal({ onNavigate }) {
                 ))}
               </select>
             </div>
-            <select
-              value={editingBanner.image}
-              onChange={(e) => setEditingBanner((b) => ({ ...b, image: e.target.value }))}
-              className="w-full px-3 py-2 rounded-xl bg-[#0B0B0D] border border-[#2A2A32] text-white font-bold"
-            >
-              {presetImages.map((img) => (
-                <option key={img.path} value={img.path}>
-                  Photo: {img.label}
-                </option>
-              ))}
-            </select>
+            <div className="p-3 rounded-2xl bg-[#0B0B0D] border border-[#2A2A32] space-y-2">
+              <span className="block font-extrabold text-white">Banner Photo</span>
+              <div className="flex items-center gap-3">
+                <MenuImage
+                  src={editingBanner.image}
+                  alt="Banner preview"
+                  eager
+                  wrapperClassName="w-14 aspect-[3/4] rounded-xl bg-[#16161A] border border-[#2A2A32] shrink-0"
+                />
+                <div className="flex-1 space-y-1.5 min-w-0">
+                  <input
+                    type="text"
+                    placeholder="Paste image URL or upload/choose below..."
+                    value={editingBanner.image}
+                    onChange={(e) => setEditingBanner((b) => ({ ...b, image: e.target.value }))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#16161A] border border-[#2A2A32] text-white"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    <label className="px-2.5 py-1 rounded-full bg-[#16161A] border border-[#2A2A32] text-white font-bold inline-flex items-center gap-1 cursor-pointer">
+                      <Upload className="w-3 h-3 text-[#FF8A00]" />
+                      <span>
+                        {isUploadingBannerImage ? 'Converting...' : 'Upload Photo (WebP)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) =>
+                          handleOptimizedUpload(e, {
+                            preset: IMAGE_UPLOAD_PRESETS.banner,
+                            seqRef: bannerUploadSeqRef,
+                            setUploading: setIsUploadingBannerImage,
+                            setInfo: setBannerImageInfo,
+                            setError: setBannerImageError,
+                            onSuccess: (url) =>
+                              setEditingBanner((b) => (b ? { ...b, image: url } : b)),
+                          })
+                        }
+                      />
+                    </label>
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          setBannerImageInfo('');
+                          setBannerImageError('');
+                          setEditingBanner((b) => ({ ...b, image: e.target.value }));
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-full bg-[#16161A] border border-[#2A2A32] text-white font-bold"
+                    >
+                      <option value="">Pick studio photo...</option>
+                      {presetImages.map((img) => (
+                        <option key={img.path} value={img.path}>
+                          {img.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {bannerImageInfo && (
+                    <p className="text-[10px] font-bold text-emerald-400">
+                      Converted: {bannerImageInfo}
+                    </p>
+                  )}
+                  {bannerImageError && (
+                    <p className="text-[10px] font-bold text-[#FF8A00]">{bannerImageError}</p>
+                  )}
+                </div>
+              </div>
+            </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1846,12 +1987,13 @@ export function AdminPortal({ onNavigate }) {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-full text-white font-extrabold cursor-pointer"
+                disabled={isUploadingBannerImage}
+                className="px-5 py-2 rounded-full text-white font-extrabold cursor-pointer disabled:opacity-50"
                 style={{
                   background: `linear-gradient(135deg, ${brandColor}, #FF6B00)`,
                 }}
               >
-                Save Banner
+                {isUploadingBannerImage ? 'Converting WebP...' : 'Save Banner'}
               </button>
             </div>
           </form>
