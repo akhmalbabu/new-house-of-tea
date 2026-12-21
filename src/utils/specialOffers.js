@@ -1,18 +1,57 @@
 import { roundCurrency, toSafeNumber } from './pricing.js';
 
+const DUBAI_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function parseDubaiDate(value) {
+  const raw = String(value || '').trim();
+  const match = DUBAI_DATE_RE.exec(raw);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+
+  // Validate real calendar date (rejects e.g. 2026-02-30 or 2026-04-31).
+  const utc = new Date(Date.UTC(year, month - 1, day, 8, 0, 0));
+  if (
+    Number.isNaN(utc.getTime()) ||
+    utc.getUTCFullYear() !== year ||
+    utc.getUTCMonth() !== month - 1 ||
+    utc.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return {
+    iso: `${match[1]}-${match[2]}-${match[3]}`,
+    year,
+    month,
+    day,
+    dayNumber: Math.floor(Date.UTC(year, month - 1, day) / 86_400_000),
+    noonDubaiUtc: utc,
+  };
+}
+
 export function getTodayUAE(date = new Date()) {
   try {
-    return new Intl.DateTimeFormat('en-CA', {
+    const formatted = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Dubai',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
     }).format(date);
+    if (parseDubaiDate(formatted)) {
+      return formatted;
+    }
   } catch {
-    // UTC+4 fallback if Intl timeZone is unavailable
-    const dubaiMs = date.getTime() + 4 * 60 * 60 * 1000;
-    return new Date(dubaiMs).toISOString().slice(0, 10);
+    // Fall back to explicit UTC+4 offset if Intl timeZone is unavailable.
   }
+  const dubaiMs = date.getTime() + 4 * 60 * 60 * 1000;
+  return new Date(dubaiMs).toISOString().slice(0, 10);
 }
 
 export function normalizeOfferNumber(input) {
@@ -39,26 +78,40 @@ export function sortSpecialOffers(offers = []) {
 export function isSpecialOfferActiveToday(offer, todayUAE = getTodayUAE()) {
   if (!offer || typeof offer !== 'object') return false;
   if (offer.active !== true || offer.inStock !== true) return false;
-  const start = String(offer.startDate || '').trim();
-  const end = String(offer.endDate || '').trim();
-  if (!start || !end) return false;
-  return todayUAE >= start && todayUAE <= end;
+
+  const todayParsed = parseDubaiDate(todayUAE) || parseDubaiDate(getTodayUAE());
+  const startParsed = parseDubaiDate(offer.startDate);
+  const endParsed = parseDubaiDate(offer.endDate);
+
+  if (!todayParsed || !startParsed || !endParsed) return false;
+  if (endParsed.dayNumber < startParsed.dayNumber) return false;
+
+  return (
+    todayParsed.dayNumber >= startParsed.dayNumber &&
+    todayParsed.dayNumber <= endParsed.dayNumber
+  );
 }
 
 export function getSpecialOfferStatus(offer, todayUAE = getTodayUAE()) {
   if (!offer || typeof offer !== 'object') {
     return { code: 'hidden', label: 'Hidden' };
   }
-  const start = String(offer.startDate || '').trim();
-  const end = String(offer.endDate || '').trim();
 
-  if (end && todayUAE > end) {
+  const todayParsed = parseDubaiDate(todayUAE) || parseDubaiDate(getTodayUAE());
+  const startParsed = parseDubaiDate(offer.startDate);
+  const endParsed = parseDubaiDate(offer.endDate);
+
+  if (!startParsed || !endParsed || endParsed.dayNumber < startParsed.dayNumber) {
+    return { code: 'hidden', label: 'Invalid Dates' };
+  }
+
+  if (todayParsed && todayParsed.dayNumber > endParsed.dayNumber) {
     return { code: 'expired', label: 'Expired' };
   }
   if (offer.active !== true) {
     return { code: 'hidden', label: 'Hidden' };
   }
-  if (start && todayUAE < start) {
+  if (todayParsed && todayParsed.dayNumber < startParsed.dayNumber) {
     return { code: 'scheduled', label: 'Scheduled' };
   }
   if (offer.inStock !== true) {
@@ -68,20 +121,24 @@ export function getSpecialOfferStatus(offer, todayUAE = getTodayUAE()) {
 }
 
 export function formatOfferValidityTag(offer, todayUAE = getTodayUAE()) {
-  const start = String(offer?.startDate || '').trim();
-  const end = String(offer?.endDate || '').trim();
-  if (!end) return '';
-  if (start && start === end && end === todayUAE) {
+  const todayParsed = parseDubaiDate(todayUAE) || parseDubaiDate(getTodayUAE());
+  const startParsed = parseDubaiDate(offer?.startDate);
+  const endParsed = parseDubaiDate(offer?.endDate);
+  if (!endParsed) return '';
+
+  if (
+    todayParsed &&
+    startParsed &&
+    startParsed.dayNumber === endParsed.dayNumber &&
+    endParsed.dayNumber === todayParsed.dayNumber
+  ) {
     return 'Valid Today Only';
   }
-  if (end === todayUAE) {
+  if (todayParsed && endParsed.dayNumber === todayParsed.dayNumber) {
     return 'Ends Today';
   }
-  const parsed = new Date(`${end}T12:00:00Z`);
-  if (Number.isNaN(parsed.getTime())) {
-    return `Ends ${end}`;
-  }
-  const dayLabel = parsed.toLocaleDateString('en-US', {
+
+  const dayLabel = endParsed.noonDubaiUtc.toLocaleDateString('en-US', {
     timeZone: 'Asia/Dubai',
     weekday: 'short',
     day: 'numeric',

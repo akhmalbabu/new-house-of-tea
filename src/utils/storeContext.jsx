@@ -1,7 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { formatItemNumber, sortItemsByNumber } from './whatsapp';
 import { roundCurrency, toSafeNumber } from './pricing';
-import { DEFAULT_DELIVERY_SETTINGS, normalizeDeliverySettings } from '../../shared/deliveryFee.js';
+import {
+  DEFAULT_DELIVERY_SETTINGS,
+  isValidCoordinate,
+  normalizeDeliverySettings,
+} from '../../shared/deliveryFee.js';
+import { DELIVERY_QUOTE_CACHE_KEY } from './deliveryDistance';
 import { normalizeOfferNumber, sortSpecialOffers } from './specialOffers';
 import {
   ADMIN_EMAIL,
@@ -42,6 +47,7 @@ const PRESERVED_STORAGE_KEYS = new Set([
   CUSTOMER_DETAILS_KEY,
   CUSTOMER_ORDER_HISTORY_KEY,
   SOUND_PREF_KEY,
+  DELIVERY_QUOTE_CACHE_KEY,
 ]);
 const LEGACY_STORAGE_KEYS = new Set([
   'menuItems',
@@ -207,6 +213,60 @@ function cloudSafeOrder(order) {
     safe.staffId = String(order.staffId || '');
     safe.staffUsername = String(order.staffUsername || '');
     safe.staffName = String(order.staffName || '');
+  }
+
+  // Preserve structured delivery metadata for both customer & staff delivery orders.
+  if (isValidCoordinate(order.customerLat, order.customerLng)) {
+    const cleanLat = Math.round(Number(order.customerLat) * 1e6) / 1e6;
+    const cleanLng = Math.round(Number(order.customerLng) * 1e6) / 1e6;
+    safe.customerLat = cleanLat;
+    safe.customerLng = cleanLng;
+    safe.mapsUrl =
+      String(order.mapsUrl || '').trim() ||
+      `https://maps.google.com/?q=${cleanLat.toFixed(6)},${cleanLng.toFixed(6)}`;
+  } else if (typeof order.mapsUrl === 'string' && order.mapsUrl.trim()) {
+    safe.mapsUrl = order.mapsUrl.trim();
+  }
+
+  if (
+    order.distanceKm !== null &&
+    order.distanceKm !== undefined &&
+    order.distanceKm !== '' &&
+    Number.isFinite(Number(order.distanceKm))
+  ) {
+    safe.distanceKm = Number(roundCurrency(Number(order.distanceKm)));
+  }
+
+  if (
+    order.durationMinutes !== null &&
+    order.durationMinutes !== undefined &&
+    order.durationMinutes !== '' &&
+    Number.isFinite(Number(order.durationMinutes))
+  ) {
+    safe.durationMinutes = Math.max(1, Math.round(Number(order.durationMinutes)));
+  }
+
+  if (order.isEstimated !== undefined || safe.distanceKm !== undefined) {
+    safe.isEstimated = Boolean(order.isEstimated);
+  }
+
+  if (
+    order.deliveryFeeAed !== null &&
+    order.deliveryFeeAed !== undefined &&
+    order.deliveryFeeAed !== '' &&
+    Number.isFinite(Number(order.deliveryFeeAed))
+  ) {
+    safe.deliveryFeeAed = Number(roundCurrency(Number(order.deliveryFeeAed)));
+  } else {
+    safe.deliveryFeeAed = safe.deliveryFee;
+  }
+
+  if (typeof order.deliverySource === 'string' && order.deliverySource.trim()) {
+    safe.deliverySource = order.deliverySource.trim();
+  }
+
+  if (typeof order.areaPreset === 'string' && order.areaPreset.trim()) {
+    safe.areaPreset = order.areaPreset.trim();
   }
 
   return safe;

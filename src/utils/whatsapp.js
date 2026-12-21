@@ -112,8 +112,14 @@ export function buildWhatsAppOrderText({
   lines.push('━━━━━━━━━━━━━━━━━━━━');
   lines.push('💰 BILL SUMMARY:');
   lines.push(`• Subtotal: ${cleanSubtotal} ${currency}`);
+  const hasValidDistance =
+    deliveryDistanceKm !== null &&
+    deliveryDistanceKm !== undefined &&
+    deliveryDistanceKm !== '' &&
+    Number.isFinite(Number(deliveryDistanceKm)) &&
+    Number(deliveryDistanceKm) >= 0;
   const distanceNote =
-    isDelivery && Number.isFinite(Number(deliveryDistanceKm)) && Number(deliveryDistanceKm) >= 0
+    isDelivery && hasValidDistance
       ? ` (${Number(deliveryDistanceKm)} km${deliveryIsEstimated ? ' est.' : ''})`
       : '';
   lines.push(`• Delivery Fee${distanceNote}: ${cleanDeliveryFee} ${currency}`);

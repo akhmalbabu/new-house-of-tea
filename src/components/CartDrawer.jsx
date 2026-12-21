@@ -24,6 +24,7 @@ import { saveCustomerOrderToHistory } from '../utils/customerOrderHistory';
 import { OrderCheckoutForm, useCheckoutState } from './OrderCheckoutForm';
 import { MenuImage } from './MenuImage';
 import { roundCurrency, toSafeNumber } from '../utils/pricing';
+import { buildDeliveryOrderMetadata } from '../utils/deliveryDistance';
 
 export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
   const {
@@ -40,7 +41,8 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
   const checkout = useCheckoutState('Delivery');
   const [confirmedOrder, setConfirmedOrder] = useState(null);
   const [copied, setCopied] = useState(false);
-  const [syncWarning, setSyncWarning] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const copyTimerRef = useRef(null);
   const isMountedRef = useRef(true);
 
@@ -56,15 +58,16 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
 
   const brandColor = storeSettings.brandColor || '#E4002B';
   const currency = storeSettings.currency || 'DHS';
-  const activeDeliveryFee = checkout.isDelivery ? checkout.activeDeliveryFee : 0;
+  const activeDeliveryFee = checkout.isDelivery ? toSafeNumber(checkout.activeDeliveryFee, 0) : 0;
   const grandTotal = roundCurrency(cartTotal + activeDeliveryFee);
 
-  const handleOrderOnWhatsApp = (details) => {
-    if (cart.length === 0) return;
+  const handleOrderOnWhatsApp = async (details) => {
+    if (cart.length === 0 || isSubmitting) return;
 
     const orderId = `ORD-${Date.now().toString().slice(-6)}`;
     const isoNow = new Date().toISOString();
     const cleanOrderType = details.orderType === 'Pickup' ? 'Takeaway' : details.orderType;
+    const isDeliveryOrder = cleanOrderType === 'Delivery';
 
     // Snapshot items before clearing cart so the confirmation view never reads empty cart state.
     const itemsSnapshot = cart.map((c) => {
@@ -91,7 +94,7 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
     });
 
     const distanceTag =
-      cleanOrderType === 'Delivery' && details.deliveryQuote?.distanceKm !== undefined
+      isDeliveryOrder && details.deliveryQuote?.distanceKm !== undefined
         ? `[Dist: ${details.deliveryQuote.distanceKm} km${
             details.deliveryQuote.isEstimated ? ' est' : ''
           }${
@@ -103,6 +106,17 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
           }]`
         : '';
     const combinedNotes = [details.notes, distanceTag].filter(Boolean).join(' ').slice(0, 500);
+
+    const deliveryMeta = buildDeliveryOrderMetadata({
+      isDelivery: isDeliveryOrder,
+      customerLat: details.customerLat,
+      customerLng: details.customerLng,
+      quote: details.deliveryQuote,
+      deliveryFee: details.deliveryFee,
+      deliverySource:
+        details.deliveryQuote?.source || (isDeliveryOrder ? 'flat_fee' : 'pickup'),
+      areaPreset: details.areaPreset,
+    });
 
     const customerOrderPayload = {
       orderId,
@@ -121,6 +135,7 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
       deliveryFee: Number(details.deliveryFee || 0),
       total: Number(details.total),
       status: 'Pending',
+      ...deliveryMeta,
     };
 
     const whatsappText = buildWhatsAppOrderText({
@@ -140,47 +155,61 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
       items: itemsSnapshot,
       subtotal: customerOrderPayload.subtotal,
       deliveryFee: customerOrderPayload.deliveryFee,
-      deliveryDistanceKm: details.deliveryQuote?.distanceKm ?? null,
+      deliveryDistanceKm: isDeliveryOrder ? details.deliveryQuote?.distanceKm ?? null : null,
       deliveryIsEstimated: Boolean(details.deliveryQuote?.isEstimated),
-      customerLat: details.customerLat ?? null,
-      customerLng: details.customerLng ?? null,
+      customerLat: isDeliveryOrder ? details.customerLat ?? null : null,
+      customerLng: isDeliveryOrder ? details.customerLng ?? null : null,
       total: customerOrderPayload.total,
       currency,
     });
 
     const waUrl = buildWhatsAppUrl(storeSettings.whatsappNumber, whatsappText);
 
-    // 1. Persist customer details & bill history synchronously on device.
-    checkout.saveDetails();
-    saveCustomerOrderToHistory(customerOrderPayload);
+    setSubmitError('');
+    setIsSubmitting(true);
 
-    // 2. Switch UI to Order Complete & clear active cart immediately.
-    setSyncWarning('');
-    setConfirmedOrder({
-      orderId,
-      bill: customerOrderPayload,
-      message: whatsappText,
-      waUrl,
-      total: customerOrderPayload.total,
-    });
-    clearCart();
-    checkout.resetForm();
-
-    // 3. Fire non-blocking Firestore save in background (1-retry inside addOrder).
-    addOrder(customerOrderPayload)
-      .then((saveResult) => {
-        if (isMountedRef.current && saveResult && !saveResult.ok) {
-          setSyncWarning(saveResult.error || 'Could not sync order to cloud.');
-        }
-      })
-      .catch((error) => {
+    try {
+      const saveResult = await addOrder(customerOrderPayload);
+      if (!saveResult?.ok) {
         if (isMountedRef.current) {
-          setSyncWarning(error?.message || 'Could not sync order to cloud.');
+          setSubmitError(
+            saveResult?.error ||
+              'Failed to save your order to the kitchen system. Your cart is still intact — please try again.'
+          );
         }
-      });
+        return;
+      }
 
-    // 4. Launch WhatsApp synchronously in the exact same click tick (0ms).
-    launchWhatsAppSync(waUrl);
+      const persistedBill = saveResult.order || customerOrderPayload;
+
+      // Persist customer details & local order bill ONLY after Firestore confirms write.
+      checkout.saveDetails();
+      saveCustomerOrderToHistory(persistedBill);
+
+      if (isMountedRef.current) {
+        setConfirmedOrder({
+          orderId,
+          bill: persistedBill,
+          message: whatsappText,
+          waUrl,
+          total: customerOrderPayload.total,
+        });
+      }
+      clearCart();
+      checkout.resetForm();
+      launchWhatsAppSync(waUrl);
+    } catch (error) {
+      if (isMountedRef.current) {
+        setSubmitError(
+          error?.message ||
+            'Failed to save your order to the kitchen system. Your cart is still intact — please try again.'
+        );
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
+    }
   };
 
   const handleCopy = async () => {
@@ -197,6 +226,7 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
 
   const handleClose = () => {
     setConfirmedOrder(null);
+    setSubmitError('');
     onClose();
   };
 
@@ -258,11 +288,6 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
                 <p className="text-xs text-[#B3B3BD]">
                   Order <span className="font-bold text-[#FF8A00]">#{confirmedOrder.orderId}</span> ({confirmedOrder.total} {currency}) is saved to your device Orders tab and sent to the kitchen.
                 </p>
-                {syncWarning && (
-                  <p className="text-[11px] font-bold text-[#FF8A00] bg-[#E4002B]/15 border border-[#E4002B]/30 px-3 py-1.5 rounded-xl">
-                    Cloud notice: {syncWarning} Tap Open WhatsApp Message below to send directly.
-                  </p>
-                )}
               </div>
 
               {/* Digital Bill Summary */}
@@ -484,12 +509,19 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
 
         {!confirmedOrder && cart.length > 0 && (
           <div className="bg-[#16161A] px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] border-t border-[#2A2A32] space-y-2 shrink-0">
+            {submitError && (
+              <p className="text-[11px] font-bold text-[#FF8A00] bg-[#E4002B]/20 border border-[#E4002B]/40 px-3 py-2 rounded-xl text-center">
+                {submitError}
+              </p>
+            )}
             {!checkout.isValid && (
               <p className="text-[11px] text-[#B3B3BD] text-center">
                 {checkout.isCalculatingFee ? (
                   'Calculating road-distance delivery fee...'
                 ) : checkout.errors.range ? (
                   <span className="text-[#FF8A00] font-bold">{checkout.errors.range}</span>
+                ) : checkout.errors.location ? (
+                  <span className="text-[#FF8A00] font-bold">{checkout.errors.location}</span>
                 ) : (
                   <>
                     Complete required fields (<span className="text-[#E4002B] font-bold">*</span>) to place your order
@@ -500,14 +532,18 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
             <button
               type="submit"
               form="whatsapp-checkout-form"
-              disabled={!checkout.isValid}
+              disabled={!checkout.isValid || isSubmitting}
               className="w-full py-3.5 px-5 rounded-full text-white font-extrabold text-sm shadow-lg active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               style={{
                 background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
               }}
             >
               <MessageCircle className="w-5 h-5" />
-              <span>Place Order / Send on WhatsApp • {grandTotal} {currency}</span>
+              <span>
+                {isSubmitting
+                  ? 'Confirming Order...'
+                  : `Place Order / Send on WhatsApp • ${grandTotal} ${currency}`}
+              </span>
             </button>
           </div>
         )}

@@ -183,7 +183,11 @@ export function AdminPortal({ onNavigate }) {
     const q = menuSearch.trim().toLowerCase();
     return sortItemsByNumber(
       menuItems.filter((item) => {
-        if (menuCatFilter !== 'all' && item.category !== menuCatFilter) return false;
+        if (menuCatFilter === 'bestseller') {
+          if (item.category !== 'bestseller' && item.badge !== 'BESTSELLER') return false;
+        } else if (menuCatFilter !== 'all' && item.category !== menuCatFilter) {
+          return false;
+        }
         if (!q) return true;
         const cleanQ = q.replace(/^#/, '');
         const itemNum = formatItemNumber(item).toLowerCase();

@@ -182,12 +182,18 @@ export function CustomerStorefront({ onNavigate }) {
 
   const filteredItems = useMemo(() => {
     return visibleItems.filter((item) => {
-      if (selectedCategory !== 'all' && item.category !== selectedCategory) {
+      if (selectedCategory === 'bestseller') {
+        if (item.category !== 'bestseller' && item.badge !== 'BESTSELLER') {
+          return false;
+        }
+      } else if (selectedCategory !== 'all' && item.category !== selectedCategory) {
         return false;
       }
 
       if (quickFilter === 'deals' && !isHotOfferItem(item)) return false;
-      if (quickFilter === 'featured' && !item.badge) return false;
+      if (quickFilter === 'featured' && !item.badge && item.category !== 'bestseller') {
+        return false;
+      }
       if (quickFilter === 'under15') {
         const { dealPrice } = getItemPricing(item);
         if (dealPrice > 15) return false;

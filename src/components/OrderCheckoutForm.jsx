@@ -1,4 +1,13 @@
-import React, { useState, useEffect, useCallback, useRef, useId, lazy, Suspense } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  useId,
+  lazy,
+  Suspense,
+} from 'react';
 import {
   MapPin,
   Store,
@@ -15,6 +24,7 @@ import { useStore } from '../utils/storeContext';
 import { DEFAULT_DELIVERY_SETTINGS, isValidCoordinate } from '../../shared/deliveryFee.js';
 import {
   fetchDeliveryDistanceQuote,
+  recalculateQuoteWithRules,
   reverseGeoapifyPlace,
 } from '../utils/deliveryDistance';
 
@@ -37,6 +47,7 @@ function readSavedCustomerDetails(defaultOrderType = 'Delivery') {
     customerLat: null,
     customerLng: null,
     locationLabel: '',
+    areaPreset: '',
     hasSaved: false,
   };
   try {
@@ -55,7 +66,8 @@ function readSavedCustomerDetails(defaultOrderType = 'Delivery') {
     const hasCoords = isValidCoordinate(parsed.customerLat, parsed.customerLng);
     const customerLat = hasCoords ? Number(parsed.customerLat) : null;
     const customerLng = hasCoords ? Number(parsed.customerLng) : null;
-    const locationLabel = String(parsed.locationLabel || '');
+    const locationLabel = hasCoords ? String(parsed.locationLabel || '') : '';
+    const areaPreset = hasCoords ? String(parsed.areaPreset || '') : '';
     const hasSaved = Boolean(
       customerName.trim() ||
         customerPhone.trim() ||
@@ -72,6 +84,7 @@ function readSavedCustomerDetails(defaultOrderType = 'Delivery') {
       customerLat,
       customerLng,
       locationLabel,
+      areaPreset,
       hasSaved,
     };
   } catch {
@@ -93,6 +106,7 @@ function writeSavedCustomerDetails(details, sourceId = '') {
             customerLat: Number(details.customerLat),
             customerLng: Number(details.customerLng),
             locationLabel: String(details.locationLabel || ''),
+            ...(details.areaPreset ? { areaPreset: String(details.areaPreset) } : {}),
           }
         : {}),
     };
@@ -139,6 +153,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
   const [customerLat, setCustomerLat] = useState(initialRef.current.customerLat);
   const [customerLng, setCustomerLng] = useState(initialRef.current.customerLng);
   const [locationLabel, setLocationLabel] = useState(initialRef.current.locationLabel);
+  const [areaPreset, setAreaPreset] = useState(initialRef.current.areaPreset);
   const [hasSavedDetails, setHasSavedDetails] = useState(initialRef.current.hasSaved);
   const [notes, setNotes] = useState('');
   const [touched, setTouched] = useState({});
@@ -164,6 +179,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
       setCustomerLat(latest.customerLat);
       setCustomerLng(latest.customerLng);
       setLocationLabel(latest.locationLabel);
+      setAreaPreset(latest.areaPreset);
       setHasSavedDetails(latest.hasSaved);
     };
     window.addEventListener(DETAILS_SYNC_EVENT, handleSync);
@@ -185,6 +201,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
         customerLat,
         customerLng,
         locationLabel,
+        areaPreset,
       },
       instanceId
     );
@@ -198,6 +215,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
     customerLat,
     customerLng,
     locationLabel,
+    areaPreset,
     instanceId,
   ]);
 
@@ -205,7 +223,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
   const distanceEnabled = activeDeliverySettings.enabled !== false;
   const hasPinnedCoords = isValidCoordinate(customerLat, customerLng);
 
-  // Recalculate authoritative road distance & fee via Worker whenever coords or rules update.
+  // Fetch / read cached distance quote when coordinates or origin change, and recalculate on Admin rule updates.
   useEffect(() => {
     if (!isDelivery || !distanceEnabled || !hasPinnedCoords) {
       setDeliveryQuote(null);
@@ -228,6 +246,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
       })
       .catch((error) => {
         if (error?.name !== 'AbortError') {
+          setDeliveryQuote(null);
           setLocationError('Could not calculate route distance. Please try again.');
         }
       })
@@ -238,25 +257,60 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
       });
 
     return () => controller.abort();
-  }, [isDelivery, distanceEnabled, hasPinnedCoords, customerLat, customerLng, activeDeliverySettings]);
+  }, [
+    isDelivery,
+    distanceEnabled,
+    hasPinnedCoords,
+    customerLat,
+    customerLng,
+    activeDeliverySettings,
+  ]);
+
+  // Always reflect latest Firestore delivery rules immediately on any active quote.
+  const effectiveDeliveryQuote = useMemo(() => {
+    if (!deliveryQuote) return null;
+    return recalculateQuoteWithRules(deliveryQuote, activeDeliverySettings) || deliveryQuote;
+  }, [deliveryQuote, activeDeliverySettings]);
 
   const isOutOfRange = Boolean(
-    isDelivery && distanceEnabled && hasPinnedCoords && deliveryQuote && !deliveryQuote.withinRange
+    isDelivery &&
+      distanceEnabled &&
+      hasPinnedCoords &&
+      effectiveDeliveryQuote &&
+      !effectiveDeliveryQuote.withinRange
   );
 
+  const hasValidDeliveryQuote = Boolean(
+    !distanceEnabled ||
+      (hasPinnedCoords &&
+        !isCalculatingFee &&
+        effectiveDeliveryQuote &&
+        effectiveDeliveryQuote.withinRange === true &&
+        Number.isFinite(Number(effectiveDeliveryQuote.deliveryFeeAed)))
+  );
+
+  // When distance pricing is enabled, NEVER fall back to flat or 0 AED without an in-range quote.
   const activeDeliveryFee = !isDelivery
     ? 0
-    : distanceEnabled && hasPinnedCoords && deliveryQuote && deliveryQuote.withinRange
-      ? roundCurrency(toSafeNumber(deliveryQuote.deliveryFeeAed, 0))
-      : fallbackFlatFee;
+    : !distanceEnabled
+      ? fallbackFlatFee
+      : hasValidDeliveryQuote
+        ? roundCurrency(toSafeNumber(effectiveDeliveryQuote.deliveryFeeAed, 0))
+        : null;
 
   const errors = {
     customerName: !customerName.trim() ? 'Customer Name is required' : '',
     customerPhone: !customerPhone.trim() ? 'Phone Number is required' : '',
     address: isDelivery && !address.trim() ? 'Delivery Address is required' : '',
     range: isOutOfRange
-      ? `Location is ${deliveryQuote.distanceKm} km away (max delivery radius is ${activeDeliverySettings.maxDeliveryKm} km).`
+      ? `Location is ${effectiveDeliveryQuote.distanceKm} km away (max delivery radius is ${activeDeliverySettings.maxDeliveryKm} km).`
       : '',
+    location:
+      isDelivery && distanceEnabled && !isOutOfRange && !isCalculatingFee && !hasValidDeliveryQuote
+        ? hasPinnedCoords
+          ? 'Unable to verify delivery fee. Please re-pin your delivery location.'
+          : 'Pin your delivery location (GPS, Map, or Quick Area) to calculate delivery fee.'
+        : '',
   };
 
   const isValid =
@@ -264,7 +318,8 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
     !errors.customerPhone &&
     !errors.address &&
     !errors.range &&
-    !(isDelivery && distanceEnabled && hasPinnedCoords && isCalculatingFee);
+    !errors.location &&
+    (!isDelivery || hasValidDeliveryQuote);
 
   const markTouched = useCallback((field) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
@@ -276,28 +331,32 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
   }, []);
 
   const applyPinnedLocation = useCallback(
-    ({ lat, lng, label = '', quote = null }) => {
+    ({ lat, lng, label = '', quote = null, areaPreset: nextPreset = '' }) => {
       if (!isValidCoordinate(lat, lng)) return;
       const cleanLat = Math.round(Number(lat) * 1e6) / 1e6;
       const cleanLng = Math.round(Number(lng) * 1e6) / 1e6;
       setCustomerLat(cleanLat);
       setCustomerLng(cleanLng);
       setLocationLabel(label || '');
+      setAreaPreset(String(nextPreset || '').trim());
       setLocationError('');
       if (quote) {
-        setDeliveryQuote(quote);
+        setDeliveryQuote(
+          recalculateQuoteWithRules(quote, activeDeliverySettings) || quote
+        );
       }
       if (!address.trim() && label) {
         setAddress(label);
       }
     },
-    [address]
+    [address, activeDeliverySettings]
   );
 
   const clearPinnedLocation = useCallback(() => {
     setCustomerLat(null);
     setCustomerLng(null);
     setLocationLabel('');
+    setAreaPreset('');
     setDeliveryQuote(null);
     setLocationError('');
   }, []);
@@ -317,6 +376,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
         const cleanLng = Math.round(pos.coords.longitude * 1e6) / 1e6;
         setCustomerLat(cleanLat);
         setCustomerLng(cleanLng);
+        setAreaPreset('');
         if (mapKey) {
           const resolvedLabel = await reverseGeoapifyPlace(cleanLat, cleanLng, mapKey);
           if (resolvedLabel) {
@@ -345,6 +405,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
         customerLat,
         customerLng,
         locationLabel,
+        areaPreset,
       },
       instanceId
     );
@@ -358,6 +419,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
     customerLat,
     customerLng,
     locationLabel,
+    areaPreset,
     instanceId,
   ]);
 
@@ -376,6 +438,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
     setCustomerLat(null);
     setCustomerLng(null);
     setLocationLabel('');
+    setAreaPreset('');
     setDeliveryQuote(null);
     setLocationError('');
     setHasSavedDetails(false);
@@ -398,8 +461,10 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
     customerLat,
     customerLng,
     locationLabel,
+    areaPreset,
     hasPinnedCoords,
-    deliveryQuote,
+    deliveryQuote: effectiveDeliveryQuote,
+    hasValidDeliveryQuote,
     isCalculatingFee,
     isLocatingGps,
     locationError,
@@ -449,8 +514,10 @@ export function OrderCheckoutForm({
     customerLat,
     customerLng,
     locationLabel,
+    areaPreset,
     hasPinnedCoords,
     deliveryQuote,
+    hasValidDeliveryQuote,
     isCalculatingFee,
     isLocatingGps,
     locationError,
@@ -476,7 +543,12 @@ export function OrderCheckoutForm({
   const [mapOpen, setMapOpen] = useState(false);
 
   const cleanSubtotal = roundCurrency(toSafeNumber(subtotal, 0));
-  const cleanDeliveryFee = isDelivery ? roundCurrency(activeDeliveryFee) : 0;
+  const hasFeeNumber = !isDelivery || activeDeliveryFee !== null;
+  const cleanDeliveryFee = !isDelivery
+    ? 0
+    : activeDeliveryFee !== null
+      ? roundCurrency(activeDeliveryFee)
+      : 0;
   const grandTotal = roundCurrency(cleanSubtotal + cleanDeliveryFee);
 
   const distanceEnabled = deliverySettings?.enabled !== false;
@@ -488,7 +560,7 @@ export function OrderCheckoutForm({
     distanceEnabled && hasPinnedCoords && deliveryQuote
       ? deliveryQuote.withinRange
         ? deliveryQuote.isFree
-          ? `Delivery (FREE)`
+          ? 'Delivery (FREE)'
           : `Delivery (+${cleanDeliveryFee} ${currency})`
         : 'Delivery (Out of Range)'
       : distanceEnabled
@@ -513,7 +585,8 @@ export function OrderCheckoutForm({
       total: grandTotal,
       customerLat: isDelivery && hasPinnedCoords ? customerLat : null,
       customerLng: isDelivery && hasPinnedCoords ? customerLng : null,
-      deliveryQuote: isDelivery && hasPinnedCoords ? deliveryQuote : null,
+      areaPreset: isDelivery && areaPreset ? areaPreset : '',
+      deliveryQuote: isDelivery && hasValidDeliveryQuote ? deliveryQuote : null,
     });
   };
 
@@ -639,7 +712,10 @@ export function OrderCheckoutForm({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-extrabold text-white flex items-center gap-1.5">
                       <Navigation className="w-3.5 h-3.5 text-[#FF8A00]" />
-                      <span>Distance-Based Delivery Fee</span>
+                      <span>
+                        Distance-Based Delivery Fee{' '}
+                        <span className="text-[#E4002B] font-extrabold">*</span>
+                      </span>
                     </span>
                     <span className="text-[10px] font-bold text-emerald-400">
                       Free ≤ {deliverySettings.freeRadiusKm} km
@@ -685,9 +761,10 @@ export function OrderCheckoutForm({
                       <span className="text-[10px] font-bold text-[#B3B3BD]">Quick Areas:</span>
                       {activePresets.map((preset) => {
                         const selected =
-                          hasPinnedCoords &&
-                          Math.abs(customerLat - preset.lat) < 0.0005 &&
-                          Math.abs(customerLng - preset.lng) < 0.0005;
+                          areaPreset === preset.name ||
+                          (hasPinnedCoords &&
+                            Math.abs(customerLat - preset.lat) < 0.0005 &&
+                            Math.abs(customerLng - preset.lng) < 0.0005);
                         return (
                           <button
                             key={preset.id}
@@ -697,6 +774,7 @@ export function OrderCheckoutForm({
                                 lat: preset.lat,
                                 lng: preset.lng,
                                 label: preset.name,
+                                areaPreset: preset.name,
                               })
                             }
                             className={`px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer ${
@@ -751,8 +829,9 @@ export function OrderCheckoutForm({
                       </div>
                     )
                   ) : (
-                    <p className="text-[10px] text-[#B3B3BD]">
-                      Pin GPS or map for exact km fee (Free within {deliverySettings.freeRadiusKm} km, otherwise base {cleanDeliveryFee} {currency}).
+                    <p className="text-[11px] font-bold text-[#FF8A00]">
+                      {errors.location ||
+                        `Pin GPS, Pick on Map, or tap a Quick Area to calculate fee (FREE within ${deliverySettings.freeRadiusKm} km).`}
                     </p>
                   )}
 
@@ -852,12 +931,16 @@ export function OrderCheckoutForm({
               {isDelivery
                 ? deliveryQuote?.distanceKm !== undefined
                   ? `${deliveryQuote.distanceKm} km${deliveryQuote.isEstimated ? ' est.' : ''}`
-                  : 'Delivery'
+                  : 'Pin location'
                 : 'Store Pickup'}
               )
             </span>
             <span className="font-bold text-white">
-              {isOutOfRange ? 'Out of Range' : `${cleanDeliveryFee} ${currency}`}
+              {isOutOfRange
+                ? 'Out of Range'
+                : hasFeeNumber
+                  ? `${cleanDeliveryFee} ${currency}`
+                  : 'Pin required'}
             </span>
           </div>
           <div className="pt-2 border-t border-[#2A2A32] flex items-center justify-between">
@@ -872,7 +955,7 @@ export function OrderCheckoutForm({
           <div className="space-y-1.5">
             {!isValid && (
               <p className="text-[11px] text-[#B3B3BD] text-center">
-                {errors.range || (
+                {errors.range || errors.location || (
                   <>
                     Fill in required fields (<span className="text-[#E4002B] font-bold">*</span>) to place your order
                   </>
@@ -907,7 +990,7 @@ export function OrderCheckoutForm({
           brandColor={brandColor}
           onClose={() => setMapOpen(false)}
           onConfirm={(selection) => {
-            applyPinnedLocation(selection);
+            applyPinnedLocation({ ...selection, areaPreset: '' });
             setMapOpen(false);
           }}
         />

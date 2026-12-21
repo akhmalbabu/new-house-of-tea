@@ -41,7 +41,11 @@ import {
   specialOfferToCartItem,
 } from '../utils/specialOffers';
 import { DEFAULT_DELIVERY_SETTINGS, calculateDeliveryFee } from '../../shared/deliveryFee.js';
-import { fetchDeliveryDistanceQuote } from '../utils/deliveryDistance';
+import {
+  buildDeliveryOrderMetadata,
+  fetchDeliveryDistanceQuote,
+  recalculateQuoteWithRules,
+} from '../utils/deliveryDistance';
 
 const GeoapifyMapPickerModal = lazy(() =>
   import('../components/GeoapifyMapPickerModal').then((m) => ({
@@ -172,7 +176,11 @@ export function StaffPortal({ onNavigate }) {
         : sortItemsByNumber(
             menuItems.filter((item) => {
               if (item.visible === false) return false;
-              if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
+              if (selectedCategory === 'bestseller') {
+                if (item.category !== 'bestseller' && item.badge !== 'BESTSELLER') return false;
+              } else if (selectedCategory !== 'all' && item.category !== selectedCategory) {
+                return false;
+              }
               return matchesSearch(item);
             })
           );
@@ -212,17 +220,40 @@ export function StaffPortal({ onNavigate }) {
   );
 
   const isPhoneDelivery = orderType === 'Phone Delivery';
+  const isDistanceDeliveryEnabled = activeDeliverySettings.enabled !== false;
+
+  const effectivePosDeliveryQuote = useMemo(() => {
+    if (!isPhoneDelivery || !posDeliveryQuote) return null;
+    return recalculateQuoteWithRules(posDeliveryQuote, activeDeliverySettings) || posDeliveryQuote;
+  }, [isPhoneDelivery, posDeliveryQuote, activeDeliverySettings]);
+
+  const hasValidPosDeliveryQuote = Boolean(
+    !isPhoneDelivery ||
+      !isDistanceDeliveryEnabled ||
+      (effectivePosDeliveryQuote &&
+        effectivePosDeliveryQuote.withinRange === true &&
+        Number.isFinite(Number(effectivePosDeliveryQuote.deliveryFeeAed)))
+  );
 
   const activePosDeliveryFee = useMemo(() => {
     if (!isPhoneDelivery) return 0;
-    if (posDeliveryFeeOverride !== '') {
-      return Math.max(0, roundCurrency(toSafeNumber(posDeliveryFeeOverride, 0)));
+    if (!isDistanceDeliveryEnabled) {
+      if (posDeliveryFeeOverride !== '') {
+        return Math.max(0, roundCurrency(toSafeNumber(posDeliveryFeeOverride, 0)));
+      }
+      return Math.max(0, roundCurrency(toSafeNumber(storeSettings?.deliveryFee, 0)));
     }
-    if (posDeliveryQuote && posDeliveryQuote.withinRange) {
-      return Math.max(0, roundCurrency(toSafeNumber(posDeliveryQuote.deliveryFeeAed, 0)));
+    if (effectivePosDeliveryQuote && effectivePosDeliveryQuote.withinRange) {
+      return Math.max(0, roundCurrency(toSafeNumber(effectivePosDeliveryQuote.deliveryFeeAed, 0)));
     }
     return 0;
-  }, [isPhoneDelivery, posDeliveryFeeOverride, posDeliveryQuote]);
+  }, [
+    isPhoneDelivery,
+    isDistanceDeliveryEnabled,
+    posDeliveryFeeOverride,
+    effectivePosDeliveryQuote,
+    storeSettings?.deliveryFee,
+  ]);
 
   const finalTotal = useMemo(
     () =>
@@ -323,6 +354,14 @@ export function StaffPortal({ onNavigate }) {
 
   const createPosOrder = async (mode = 'save') => {
     if (ticket.length === 0 || !currentStaff || isSubmittingOrder) return;
+    if (!hasValidPosDeliveryQuote) {
+      setPosError(
+        effectivePosDeliveryQuote && !effectivePosDeliveryQuote.withinRange
+          ? `Distance ${effectivePosDeliveryQuote.distanceKm} km exceeds ${activeDeliverySettings.maxDeliveryKm} km max delivery radius.`
+          : 'Select an area preset, pin on map, or enter delivery distance (km) to calculate delivery fee.'
+      );
+      return;
+    }
     setPosError('');
     setIsSubmittingOrder(true);
 
@@ -336,15 +375,32 @@ export function StaffPortal({ onNavigate }) {
       const discountNote =
         discountAmount > 0 ? `[POS Discount: -${discountAmount.toFixed(2)} AED]` : '';
       const distNote =
-        isPhoneDelivery && posDeliveryQuote?.distanceKm !== undefined
-          ? `[Dist: ${posDeliveryQuote.distanceKm} km${
-              posDeliveryQuote.isEstimated ? ' est' : ''
+        isPhoneDelivery && effectivePosDeliveryQuote?.distanceKm !== undefined
+          ? `[Dist: ${effectivePosDeliveryQuote.distanceKm} km${
+              effectivePosDeliveryQuote.isEstimated ? ' est' : ''
             }]`
           : '';
       const combinedNotes = [notes?.trim(), discountNote, distNote]
         .filter(Boolean)
         .join(' ')
         .slice(0, 500);
+
+      const deliveryMeta = buildDeliveryOrderMetadata({
+        isDelivery: isPhoneDelivery,
+        customerLat: posDeliveryPin?.lat ?? null,
+        customerLng: posDeliveryPin?.lng ?? null,
+        quote: isPhoneDelivery ? effectivePosDeliveryQuote : null,
+        deliveryFee: deliveryFeeValue,
+        deliverySource: !isPhoneDelivery
+          ? 'pickup'
+          : effectivePosDeliveryQuote?.source ||
+            (!isDistanceDeliveryEnabled
+              ? posDeliveryFeeOverride !== ''
+                ? 'custom_override'
+                : 'flat_fee'
+              : 'manual_km'),
+        areaPreset: posDeliveryPin?.areaPreset || '',
+      });
 
       const payload = {
         orderId,
@@ -364,6 +420,7 @@ export function StaffPortal({ onNavigate }) {
         staffId: activeUid,
         staffUsername: currentStaff.username || '',
         staffName: currentStaff.name || '',
+        ...deliveryMeta,
       };
 
       const saveRes = await addOrder(payload);
@@ -397,6 +454,10 @@ export function StaffPortal({ onNavigate }) {
           storeLandline: storeSettings.landline,
           storeAddress: storeSettings.address,
           storeInstagram: storeSettings.instagram,
+          deliveryDistanceKm: savedOrder.distanceKm ?? null,
+          deliveryIsEstimated: Boolean(savedOrder.isEstimated),
+          customerLat: savedOrder.customerLat ?? null,
+          customerLng: savedOrder.customerLng ?? null,
           currency,
         });
         window.open(buildWhatsAppUrl(storeSettings.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
@@ -977,7 +1038,12 @@ export function StaffPortal({ onNavigate }) {
                               destLng: preset.lng,
                               deliverySettings: activeDeliverySettings,
                             });
-                            setPosDeliveryPin({ lat: preset.lat, lng: preset.lng, label: preset.name });
+                            setPosDeliveryPin({
+                              lat: preset.lat,
+                              lng: preset.lng,
+                              label: preset.name,
+                              areaPreset: preset.name,
+                            });
                             setPosDeliveryQuote(quote);
                             setPosDeliveryDistance(String(quote.distanceKm));
                             setPosDeliveryFeeOverride('');
@@ -1001,7 +1067,7 @@ export function StaffPortal({ onNavigate }) {
                         type="number"
                         min="0"
                         step="0.1"
-                        placeholder="Distance (km)"
+                        placeholder="Distance (km) *"
                         value={posDeliveryDistance}
                         onChange={(e) => {
                           const rawKm = e.target.value;
@@ -1019,7 +1085,11 @@ export function StaffPortal({ onNavigate }) {
                             extraKmRate: activeDeliverySettings.extraKmRate,
                             maxDeliveryKm: activeDeliverySettings.maxDeliveryKm,
                           });
-                          setPosDeliveryQuote({ ...res, isEstimated: false });
+                          setPosDeliveryQuote({
+                            ...res,
+                            isEstimated: false,
+                            source: 'manual_km',
+                          });
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-[#16161A] border border-[#2A2A32] text-xs text-white placeholder:text-[#7D7D87]"
                       />
@@ -1027,22 +1097,35 @@ export function StaffPortal({ onNavigate }) {
                         type="number"
                         min="0"
                         step="any"
+                        readOnly={isDistanceDeliveryEnabled}
                         placeholder={`Fee (${currency})`}
                         value={
-                          posDeliveryFeeOverride !== ''
+                          !isDistanceDeliveryEnabled && posDeliveryFeeOverride !== ''
                             ? posDeliveryFeeOverride
-                            : posDeliveryQuote?.withinRange
-                              ? String(posDeliveryQuote.deliveryFeeAed)
-                              : ''
+                            : effectivePosDeliveryQuote?.withinRange
+                              ? String(effectivePosDeliveryQuote.deliveryFeeAed)
+                              : !isDistanceDeliveryEnabled
+                                ? String(activePosDeliveryFee)
+                                : ''
                         }
-                        onChange={(e) => setPosDeliveryFeeOverride(e.target.value)}
+                        onChange={(e) => {
+                          if (!isDistanceDeliveryEnabled) {
+                            setPosDeliveryFeeOverride(e.target.value);
+                          }
+                        }}
                         className="px-2.5 py-1.5 rounded-lg bg-[#16161A] border border-[#2A2A32] text-xs font-bold text-[#FF8A00] placeholder:text-[#7D7D87]"
                       />
                     </div>
 
-                    {posDeliveryQuote && !posDeliveryQuote.withinRange && (
+                    {isDistanceDeliveryEnabled && !effectivePosDeliveryQuote && (
                       <p className="text-[10px] font-bold text-[#FF8A00]">
-                        {posDeliveryQuote.distanceKm} km exceeds {activeDeliverySettings.maxDeliveryKm} km max radius (enter custom fee above to override).
+                        Pin on map, pick area preset, or enter km to compute delivery fee.
+                      </p>
+                    )}
+
+                    {effectivePosDeliveryQuote && !effectivePosDeliveryQuote.withinRange && (
+                      <p className="text-[10px] font-bold text-[#FF8A00]">
+                        {effectivePosDeliveryQuote.distanceKm} km exceeds {activeDeliverySettings.maxDeliveryKm} km max delivery radius (blocked).
                       </p>
                     )}
                   </div>
@@ -1173,8 +1256,8 @@ export function StaffPortal({ onNavigate }) {
                       <div className="flex items-center justify-between text-[#B3B3BD]">
                         <span>
                           Delivery Fee
-                          {posDeliveryQuote?.distanceKm !== undefined
-                            ? ` (${posDeliveryQuote.distanceKm} km)`
+                          {effectivePosDeliveryQuote?.distanceKm !== undefined
+                            ? ` (${effectivePosDeliveryQuote.distanceKm} km)`
                             : ''}
                         </span>
                         <span className="text-white font-bold">
@@ -1194,7 +1277,7 @@ export function StaffPortal({ onNavigate }) {
 
                 <button
                   type="button"
-                  disabled={ticket.length === 0 || isSubmittingOrder}
+                  disabled={ticket.length === 0 || isSubmittingOrder || !hasValidPosDeliveryQuote}
                   onClick={() => createPosOrder('save')}
                   className="w-full py-3 rounded-full text-white font-extrabold text-xs flex items-center justify-center gap-2 shadow-lg disabled:opacity-40 cursor-pointer"
                   style={{
@@ -1208,7 +1291,7 @@ export function StaffPortal({ onNavigate }) {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={ticket.length === 0 || isSubmittingOrder}
+                    disabled={ticket.length === 0 || isSubmittingOrder || !hasValidPosDeliveryQuote}
                     onClick={() => createPosOrder('whatsapp')}
                     className="py-2.5 px-3 rounded-full bg-[#0B0B0D] border border-[#FF6B00]/60 hover:bg-[#FF6B00]/20 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
                   >
@@ -1217,7 +1300,7 @@ export function StaffPortal({ onNavigate }) {
                   </button>
                   <button
                     type="button"
-                    disabled={ticket.length === 0 || isSubmittingOrder}
+                    disabled={ticket.length === 0 || isSubmittingOrder || !hasValidPosDeliveryQuote}
                     onClick={() => createPosOrder('print')}
                     className="py-2.5 px-3 rounded-full bg-[#0B0B0D] border border-[#2A2A32] hover:border-white/40 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
                   >

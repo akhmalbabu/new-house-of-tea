@@ -32,6 +32,16 @@ export function saveCustomerOrderToHistory(order) {
       subtotal: Number(order.subtotal || 0),
       deliveryFee: Number(order.deliveryFee || 0),
       total: Number(order.total || 0),
+      ...(order.customerLat !== undefined && order.customerLng !== undefined
+        ? { customerLat: order.customerLat, customerLng: order.customerLng }
+        : {}),
+      ...(order.distanceKm !== undefined ? { distanceKm: order.distanceKm } : {}),
+      ...(order.durationMinutes !== undefined ? { durationMinutes: order.durationMinutes } : {}),
+      ...(order.isEstimated !== undefined ? { isEstimated: Boolean(order.isEstimated) } : {}),
+      ...(order.deliveryFeeAed !== undefined ? { deliveryFeeAed: order.deliveryFeeAed } : {}),
+      ...(order.deliverySource ? { deliverySource: String(order.deliverySource) } : {}),
+      ...(order.mapsUrl ? { mapsUrl: String(order.mapsUrl) } : {}),
+      ...(order.areaPreset ? { areaPreset: String(order.areaPreset) } : {}),
     };
     const next = [billRecord, ...existing];
     localStorage.setItem(CUSTOMER_ORDER_HISTORY_KEY, JSON.stringify(next));

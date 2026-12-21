@@ -6,6 +6,12 @@ export const CATEGORIES = [
     image: '/images/01.webp',
   },
   {
+    id: 'bestseller',
+    nameEn: 'Bestseller',
+    nameAr: 'الأكثر مبيعاً',
+    image: '/images/01.webp',
+  },
+  {
     id: 'buckets-family',
     nameEn: 'Buckets & Family Meals',
     nameAr: 'باكيت ووجبات العائلة',
