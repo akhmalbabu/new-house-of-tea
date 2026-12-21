@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from 'react';
 import { formatItemNumber, sortItemsByNumber } from './whatsapp';
 import { roundCurrency, toSafeNumber } from './pricing';
 import {
@@ -7,7 +15,11 @@ import {
   normalizeDeliverySettings,
 } from '../../shared/deliveryFee.js';
 import { DELIVERY_QUOTE_CACHE_KEY } from './deliveryDistance';
-import { normalizeOfferNumber, sortSpecialOffers } from './specialOffers';
+import {
+  MAX_OFFER_IMAGE_LENGTH,
+  normalizeOfferNumber,
+  sortSpecialOffers,
+} from './specialOffers';
 import {
   ADMIN_EMAIL,
   auth,
@@ -293,6 +305,7 @@ export function StoreProvider({ children }) {
   const [isOrdersReady, setIsOrdersReady] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [cloudError, setCloudError] = useState(() => (isFirebaseConfigured ? '' : firebaseConfigError));
+  const latestOfferWritesRef = useRef(new Map());
 
   useEffect(() => {
     clearLegacyStorage();
@@ -411,9 +424,33 @@ export function StoreProvider({ children }) {
     const specialOffersUnsub = onSnapshot(
       collection(db, 'specialOffers'),
       (snapshot) => {
-        setSpecialOffers(
-          sortSpecialOffers(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })))
-        );
+        const nextMap = new Map();
+        snapshot.docs.forEach((item) => {
+          const docData = { id: item.id, ...item.data() };
+          const pendingWrite = latestOfferWritesRef.current.get(item.id);
+          if (pendingWrite) {
+            const docUpdatedMs = Date.parse(docData.updatedAt || docData.createdAt || '') || 0;
+            if (snapshot.metadata?.fromCache || docUpdatedMs < pendingWrite.updatedAtMs) {
+              nextMap.set(item.id, pendingWrite.data);
+              return;
+            }
+            latestOfferWritesRef.current.delete(item.id);
+          }
+          nextMap.set(item.id, docData);
+        });
+
+        // Retain newly created offers if a cached snapshot hasn't included them yet.
+        latestOfferWritesRef.current.forEach((pendingWrite, id) => {
+          if (!nextMap.has(id) && !pendingWrite.deleted) {
+            nextMap.set(id, pendingWrite.data);
+          } else if (pendingWrite.deleted && snapshot.metadata?.fromCache) {
+            nextMap.delete(id);
+          } else if (pendingWrite.deleted && !nextMap.has(id)) {
+            latestOfferWritesRef.current.delete(id);
+          }
+        });
+
+        setSpecialOffers(sortSpecialOffers([...nextMap.values()]));
         setSpecialOffersError('');
       },
       (error) => {
@@ -722,9 +759,11 @@ export function StoreProvider({ children }) {
     [isAdminLoggedIn, runCloudAction]
   );
 
-  const buildSpecialOfferData = useCallback((raw) => {
+  const buildSpecialOfferData = useCallback((raw, updatedAtOverride) => {
     const dealPrice = roundCurrency(toSafeNumber(raw.price, 0));
     const rawOrig = roundCurrency(toSafeNumber(raw.originalPrice, 0));
+    const nowIso = new Date().toISOString();
+    const updatedAt = String(updatedAtOverride || raw.updatedAt || nowIso);
     return {
       offerNumber: normalizeOfferNumber(raw.offerNumber),
       titleEn: String(raw.titleEn || '').trim(),
@@ -732,13 +771,14 @@ export function StoreProvider({ children }) {
       description: String(raw.description || '').trim(),
       price: dealPrice,
       ...(rawOrig > dealPrice ? { originalPrice: rawOrig } : {}),
-      image: String(raw.image || ''),
+      image: String(raw.image || '').trim(),
       badge: String(raw.badge || '').trim(),
       startDate: String(raw.startDate || '').trim(),
       endDate: String(raw.endDate || '').trim(),
       active: Boolean(raw.active),
       inStock: Boolean(raw.inStock),
-      createdAt: String(raw.createdAt || new Date().toISOString()),
+      createdAt: String(raw.createdAt || nowIso),
+      updatedAt,
     };
   }, []);
 
@@ -747,12 +787,30 @@ export function StoreProvider({ children }) {
       if (!isAdminLoggedIn || !db) {
         return { ok: false, error: 'Sign in as admin before creating special offers.' };
       }
-      const offerId = offer.id || `offer-${Date.now()}`;
-      const data = buildSpecialOfferData(offer);
+      const offerId = String(offer.id || `offer-${Date.now()}`);
+      const updatedAt = new Date().toISOString();
+      const data = buildSpecialOfferData(offer, updatedAt);
+      if (data.image.length > MAX_OFFER_IMAGE_LENGTH) {
+        const msg =
+          'Poster image is too large for Firestore (max ~480 KB). Upload a smaller image or paste a URL.';
+        setSpecialOffersError(msg);
+        return { ok: false, error: msg };
+      }
       try {
         await setDoc(doc(db, 'specialOffers', offerId), data);
+        const savedOffer = { id: offerId, ...data };
+        latestOfferWritesRef.current.set(offerId, {
+          data: savedOffer,
+          updatedAtMs: Date.parse(updatedAt) || Date.now(),
+        });
+        setSpecialOffers((prev) =>
+          sortSpecialOffers([
+            ...prev.filter((entry) => entry.id !== offerId),
+            savedOffer,
+          ])
+        );
         setSpecialOffersError('');
-        return { ok: true, offer: { id: offerId, ...data } };
+        return { ok: true, offer: savedOffer };
       } catch (error) {
         const message = describeFirebaseError(error);
         setSpecialOffersError(message);
@@ -767,15 +825,37 @@ export function StoreProvider({ children }) {
       if (!isAdminLoggedIn || !db) {
         return { ok: false, error: 'Sign in as admin before updating special offers.' };
       }
-      const existing = specialOffers.find((entry) => entry.id === id);
+      const offerId = String(id);
+      const pending = latestOfferWritesRef.current.get(offerId);
+      const existing =
+        pending && !pending.deleted
+          ? pending.data
+          : specialOffers.find((entry) => entry.id === offerId);
       if (!existing) {
         return { ok: false, error: 'Special offer not found.' };
       }
-      const data = buildSpecialOfferData({ ...existing, ...updates });
+      const updatedAt = new Date().toISOString();
+      const data = buildSpecialOfferData({ ...existing, ...updates }, updatedAt);
+      if (data.image.length > MAX_OFFER_IMAGE_LENGTH) {
+        const msg =
+          'Poster image is too large for Firestore (max ~480 KB). Upload a smaller image or paste a URL.';
+        setSpecialOffersError(msg);
+        return { ok: false, error: msg };
+      }
       try {
-        await setDoc(doc(db, 'specialOffers', String(id)), data);
+        await setDoc(doc(db, 'specialOffers', offerId), data);
+        const savedOffer = { id: offerId, ...data };
+        latestOfferWritesRef.current.set(offerId, {
+          data: savedOffer,
+          updatedAtMs: Date.parse(updatedAt) || Date.now(),
+        });
+        setSpecialOffers((prev) =>
+          sortSpecialOffers(
+            prev.map((entry) => (entry.id === offerId ? savedOffer : entry))
+          )
+        );
         setSpecialOffersError('');
-        return { ok: true, offer: { id: String(id), ...data } };
+        return { ok: true, offer: savedOffer };
       } catch (error) {
         const message = describeFirebaseError(error);
         setSpecialOffersError(message);
@@ -790,8 +870,14 @@ export function StoreProvider({ children }) {
       if (!isAdminLoggedIn || !db) {
         return { ok: false, error: 'Sign in as admin before deleting special offers.' };
       }
+      const offerId = String(id);
       try {
-        await deleteDoc(doc(db, 'specialOffers', String(id)));
+        await deleteDoc(doc(db, 'specialOffers', offerId));
+        latestOfferWritesRef.current.set(offerId, {
+          deleted: true,
+          updatedAtMs: Date.now(),
+        });
+        setSpecialOffers((prev) => prev.filter((entry) => entry.id !== offerId));
         setSpecialOffersError('');
         return { ok: true };
       } catch (error) {

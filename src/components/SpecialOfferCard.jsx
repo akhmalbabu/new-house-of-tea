@@ -3,6 +3,7 @@ import { ShoppingCart, MessageCircle, CalendarClock, Sparkles } from 'lucide-rea
 import { roundCurrency, toSafeNumber } from '../utils/pricing';
 import {
   formatOfferValidityTag,
+  getOfferImageUrl,
   normalizeOfferNumber,
 } from '../utils/specialOffers';
 
@@ -23,6 +24,7 @@ export const SpecialOfferCard = memo(function SpecialOfferCard({
   const hasOffer = origPrice > dealPrice && dealPrice >= 0;
   const savedAmount = hasOffer ? roundCurrency(origPrice - dealPrice) : 0;
   const validityTag = formatOfferValidityTag(offer, todayUAE);
+  const posterSrc = getOfferImageUrl(offer?.image, offer?.updatedAt || offer?.createdAt);
 
   return (
     <article
@@ -31,9 +33,9 @@ export const SpecialOfferCard = memo(function SpecialOfferCard({
       <div>
         {/* Full 1:1 Square Poster Image (object-contain prevents clipping poster text/edges) */}
         <div className="relative w-full aspect-square bg-[#0B0B0D] overflow-hidden border-b border-[#2A2A32]">
-          {offer.image ? (
+          {posterSrc ? (
             <img
-              src={offer.image}
+              src={posterSrc}
               alt={offer.titleEn}
               loading={eager ? 'eager' : 'lazy'}
               fetchPriority={eager ? 'high' : undefined}

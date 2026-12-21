@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nhot-v5';
+const CACHE_NAME = 'nhot-v6';
 const STATIC_CACHE = `${CACHE_NAME}-static`;
 const HTML_CACHE = `${CACHE_NAME}-html`;
 const ACTIVE_CACHES = new Set([STATIC_CACHE, HTML_CACHE]);
@@ -80,8 +80,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-First for static images and bundled static assets
+  // Versioned or mutable images outside /assets/ use Network-First so updated posters sync immediately
   if (isStaticAsset(url)) {
+    const isHashedAsset = url.pathname.startsWith('/assets/') && !url.searchParams.has('v');
+    if (!isHashedAsset) {
+      event.respondWith(
+        fetch(request)
+          .then((response) => {
+            if (response && response.ok && response.type === 'basic') {
+              const copy = response.clone();
+              caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+          .catch(() => caches.match(request))
+      );
+      return;
+    }
+
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;

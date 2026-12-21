@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Plus,
   Trash2,
@@ -12,6 +12,8 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import {
+  MAX_OFFER_IMAGE_LENGTH,
+  getOfferImageUrl,
   getSpecialOfferStatus,
   getTodayUAE,
   normalizeOfferNumber,
@@ -49,10 +51,22 @@ export function AdminSpecialOffersTab({
   const [editingOffer, setEditingOffer] = useState(null);
   const [isNewOffer, setIsNewOffer] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isProcessingImage, setIsProcessingImage] = useState(false);
   const [formError, setFormError] = useState('');
+  const uploadSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const openNewOfferModal = () => {
     const nextIdx = specialOffers.length + 1;
+    uploadSeqRef.current += 1;
+    setIsProcessingImage(false);
     setFormError('');
     setEditingOffer({
       offerNumber: `SP${String(nextIdx).padStart(2, '0')}`,
@@ -72,6 +86,8 @@ export function AdminSpecialOffersTab({
   };
 
   const openEditOfferModal = (offer) => {
+    uploadSeqRef.current += 1;
+    setIsProcessingImage(false);
     setFormError('');
     setEditingOffer({
       ...offer,
@@ -81,29 +97,75 @@ export function AdminSpecialOffersTab({
     setIsNewOffer(false);
   };
 
-  // Compress uploaded 1:1 poster image to max 800x800 JPEG (high quality, fits Firestore limits cleanly)
+  // Compress uploaded 1:1 poster image cleanly to fit Firestore rules & doc limits.
   const handlePosterUpload = (e) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = '';
     if (!file) return;
+
+    const seq = ++uploadSeqRef.current;
+    setIsProcessingImage(true);
+    setFormError('');
+
     const reader = new FileReader();
+    reader.onerror = () => {
+      if (!isMountedRef.current || uploadSeqRef.current !== seq) return;
+      setIsProcessingImage(false);
+      setFormError('Could not read the selected image file. Please try another photo.');
+    };
     reader.onload = () => {
-      if (typeof reader.result !== 'string') return;
+      if (!isMountedRef.current || uploadSeqRef.current !== seq) return;
+      if (typeof reader.result !== 'string') {
+        setIsProcessingImage(false);
+        return;
+      }
       const img = new Image();
+      img.onerror = () => {
+        if (!isMountedRef.current || uploadSeqRef.current !== seq) return;
+        setIsProcessingImage(false);
+        setFormError('Selected file could not be decoded as an image.');
+      };
       img.onload = () => {
-        const maxSide = 800;
+        if (!isMountedRef.current || uploadSeqRef.current !== seq) return;
+        const attempts = [
+          [800, 0.82],
+          [800, 0.7],
+          [640, 0.68],
+          [512, 0.62],
+          [420, 0.56],
+        ];
         const largest = Math.max(img.width, img.height);
-        const scale = largest > maxSide ? maxSide / largest : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          setEditingOffer((p) => ({ ...p, image: reader.result }));
+        let compressed = '';
+
+        for (const [maxSide, quality] of attempts) {
+          const scale = largest > maxSide ? maxSide / largest : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) break;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          compressed = canvas.toDataURL('image/jpeg', quality);
+          if (compressed.length <= 450_000) {
+            break;
+          }
+        }
+
+        if (!compressed && reader.result.length <= MAX_OFFER_IMAGE_LENGTH) {
+          compressed = reader.result;
+        }
+
+        if (!compressed || compressed.length > MAX_OFFER_IMAGE_LENGTH) {
+          setIsProcessingImage(false);
+          setFormError(
+            'Image exceeds Firestore 480 KB limit even after compression. Please use a smaller photo or image URL.'
+          );
           return;
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.82);
-        setEditingOffer((p) => ({ ...p, image: compressed }));
+
+        setEditingOffer((p) => (p ? { ...p, image: compressed, updatedAt: '' } : p));
+        setIsProcessingImage(false);
       };
       img.src = reader.result;
     };
@@ -127,7 +189,7 @@ export function AdminSpecialOffersTab({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!editingOffer || isSaving) return;
+    if (!editingOffer || isSaving || isProcessingImage) return;
 
     if (!editingOffer.titleEn?.trim()) {
       setFormError('Enter an English offer title.');
@@ -146,13 +208,19 @@ export function AdminSpecialOffersTab({
       setFormError('Enter a valid Special Offer Price.');
       return;
     }
+    const cleanImg = String(editingOffer.image || '').trim();
+    if (cleanImg.length > MAX_OFFER_IMAGE_LENGTH) {
+      setFormError('Poster image exceeds 480 KB Firestore limit. Upload a smaller image or URL.');
+      return;
+    }
 
     setFormError('');
     setIsSaving(true);
     try {
+      const payload = { ...editingOffer, image: cleanImg };
       const res = isNewOffer
-        ? await onCreateOffer(editingOffer)
-        : await onUpdateOffer(editingOffer.id, editingOffer);
+        ? await onCreateOffer(payload)
+        : await onUpdateOffer(editingOffer.id, payload);
       if (!res?.ok) {
         const msg = res?.error || 'Could not save special offer.';
         setFormError(msg);
@@ -230,7 +298,7 @@ export function AdminSpecialOffersTab({
                   <div className="relative w-full aspect-square rounded-2xl bg-[#0B0B0D] border border-[#2A2A32] overflow-hidden">
                     {offer.image ? (
                       <img
-                        src={offer.image}
+                        src={getOfferImageUrl(offer.image, offer.updatedAt || offer.createdAt)}
                         alt={offer.titleEn}
                         className="w-full h-full object-contain"
                       />
@@ -593,7 +661,10 @@ export function AdminSpecialOffersTab({
                   <div className="w-32 aspect-square rounded-xl bg-[#16161A] border border-[#2A2A32] overflow-hidden shrink-0 flex items-center justify-center">
                     {editingOffer.image ? (
                       <img
-                        src={editingOffer.image}
+                        src={getOfferImageUrl(
+                          editingOffer.image,
+                          editingOffer.updatedAt || editingOffer.createdAt
+                        )}
                         alt="1:1 poster preview"
                         className="w-full h-full object-contain"
                       />
@@ -615,7 +686,9 @@ export function AdminSpecialOffersTab({
                     />
                     <label className="px-3 py-1.5 rounded-full bg-[#16161A] border border-[#2A2A32] hover:border-[#FF6B00] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer">
                       <Upload className="w-3.5 h-3.5 text-[#FF8A00]" />
-                      <span>Upload 1:1 Poster Photo</span>
+                      <span>
+                        {isProcessingImage ? 'Compressing Photo...' : 'Upload 1:1 Poster Photo'}
+                      </span>
                       <input
                         type="file"
                         accept="image/*"
@@ -674,13 +747,19 @@ export function AdminSpecialOffersTab({
               </button>
               <button
                 type="submit"
-                disabled={isSaving}
+                disabled={isSaving || isProcessingImage}
                 className="px-6 py-2.5 rounded-full text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
                 style={{
                   background: `linear-gradient(135deg, ${brandColor}, #FF6B00)`,
                 }}
               >
-                {isSaving ? 'Saving...' : isNewOffer ? 'Publish Special Offer' : 'Save Changes'}
+                {isProcessingImage
+                  ? 'Processing Photo...'
+                  : isSaving
+                    ? 'Saving...'
+                    : isNewOffer
+                      ? 'Publish Special Offer'
+                      : 'Save Changes'}
               </button>
             </div>
           </form>

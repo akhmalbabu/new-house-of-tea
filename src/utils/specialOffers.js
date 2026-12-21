@@ -147,11 +147,39 @@ export function formatOfferValidityTag(offer, todayUAE = getTodayUAE()) {
   return `Ends ${dayLabel}`;
 }
 
+export const MAX_OFFER_IMAGE_LENGTH = 480_000;
+
+export function getOfferImageUrl(image, version = '') {
+  const raw = String(image || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('data:') || raw.startsWith('blob:')) {
+    return raw;
+  }
+  const cleanVer = String(version || '').trim();
+  if (!cleanVer) return raw;
+  const tag = encodeURIComponent(cleanVer);
+  const hashIdx = raw.indexOf('#');
+  const hash = hashIdx >= 0 ? raw.slice(hashIdx) : '';
+  const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const qIdx = withoutHash.indexOf('?');
+  if (qIdx < 0) {
+    return `${withoutHash}?v=${tag}${hash}`;
+  }
+  const base = withoutHash.slice(0, qIdx);
+  const params = withoutHash
+    .slice(qIdx + 1)
+    .split('&')
+    .filter((p) => p && !p.startsWith('v='));
+  params.push(`v=${tag}`);
+  return `${base}?${params.join('&')}${hash}`;
+}
+
 export function specialOfferToCartItem(offer) {
   const dealPrice = roundCurrency(toSafeNumber(offer?.price, 0));
   const rawOriginal = roundCurrency(toSafeNumber(offer?.originalPrice, 0));
   const originalPrice = rawOriginal > dealPrice ? rawOriginal : dealPrice;
   const offerNumber = normalizeOfferNumber(offer?.offerNumber);
+  const version = String(offer?.updatedAt || offer?.createdAt || '');
 
   return {
     id: `sp-${offer.id}`,
@@ -159,7 +187,8 @@ export function specialOfferToCartItem(offer) {
     nameEn: String(offer?.titleEn || 'Special Combo').trim(),
     nameAr: String(offer?.titleAr || '').trim(),
     description: String(offer?.description || '').trim(),
-    image: String(offer?.image || ''),
+    image: getOfferImageUrl(offer?.image, version),
+    updatedAt: version,
     price: dealPrice,
     originalPrice,
     inStock: offer?.inStock !== false,

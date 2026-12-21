@@ -25,6 +25,7 @@ import { OrderCheckoutForm, useCheckoutState } from './OrderCheckoutForm';
 import { MenuImage } from './MenuImage';
 import { roundCurrency, toSafeNumber } from '../utils/pricing';
 import { buildDeliveryOrderMetadata } from '../utils/deliveryDistance';
+import { getOfferImageUrl } from '../utils/specialOffers';
 
 export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
   const {
@@ -35,6 +36,7 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
     removeFromCart,
     clearCart,
     storeSettings,
+    specialOffers,
     addOrder,
   } = useStore();
 
@@ -428,13 +430,19 @@ export function CartDrawer({ isOpen, onClose, onOpenOrders }) {
               <div className="space-y-2.5">
                 {cart.map((item) => {
                   const itemNum = formatItemNumber(item);
+                  const liveOffer = item.itemId?.startsWith('sp-')
+                    ? specialOffers.find((o) => `sp-${o.id}` === item.itemId)
+                    : null;
+                  const itemImage = liveOffer
+                    ? getOfferImageUrl(liveOffer.image, liveOffer.updatedAt || liveOffer.createdAt)
+                    : getOfferImageUrl(item.image, item.updatedAt);
                   return (
                     <div
                       key={item.cartKey}
                       className="app-card p-3 flex items-center gap-3"
                     >
                       <MenuImage
-                        src={item.image}
+                        src={itemImage}
                         alt={item.nameEn}
                         eager
                         wrapperClassName="w-16 aspect-[3/4] rounded-xl shrink-0"
