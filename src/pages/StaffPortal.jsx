@@ -1073,6 +1073,7 @@ export function StaffPortal({ onNavigate }) {
                           const rawKm = e.target.value;
                           setPosDeliveryDistance(rawKm);
                           setPosDeliveryFeeOverride('');
+                          setPosDeliveryPin(null);
                           if (rawKm === '') {
                             setPosDeliveryQuote(null);
                             return;
@@ -1477,6 +1478,10 @@ export function StaffPortal({ onNavigate }) {
                             storeLandline: storeSettings.landline,
                             storeAddress: storeSettings.address,
                             storeInstagram: storeSettings.instagram,
+                            deliveryDistanceKm: ord.distanceKm ?? null,
+                            deliveryIsEstimated: Boolean(ord.isEstimated),
+                            customerLat: ord.customerLat ?? null,
+                            customerLng: ord.customerLng ?? null,
                             currency,
                           });
                           window.open(buildWhatsAppUrl(storeSettings.whatsappNumber, msg), '_blank', 'noopener,noreferrer');
@@ -1526,14 +1531,26 @@ export function StaffPortal({ onNavigate }) {
           deliverySettings={activeDeliverySettings}
           brandColor={brandColor}
           onClose={() => setPosMapOpen(false)}
-          onConfirm={({ lat, lng, label, quote }) => {
+          onConfirm={async ({ lat, lng, label, quote }) => {
             setPosDeliveryPin({ lat, lng, label });
             setPosDeliveryFeeOverride('');
+            setPosMapOpen(false);
             if (quote) {
               setPosDeliveryQuote(quote);
               setPosDeliveryDistance(String(quote.distanceKm));
+              return;
             }
-            setPosMapOpen(false);
+            try {
+              const resolved = await fetchDeliveryDistanceQuote({
+                destLat: lat,
+                destLng: lng,
+                deliverySettings: activeDeliverySettings,
+              });
+              setPosDeliveryQuote(resolved);
+              setPosDeliveryDistance(String(resolved.distanceKm));
+            } catch {
+              showNotice('Could not calculate pinned delivery distance.');
+            }
           }}
         />
       </Suspense>

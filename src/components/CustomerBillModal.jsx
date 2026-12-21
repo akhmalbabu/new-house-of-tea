@@ -36,6 +36,10 @@ export function CustomerBillModal({
     items,
     subtotal: order.subtotal,
     deliveryFee: order.deliveryFee,
+    deliveryDistanceKm: order.distanceKm ?? null,
+    deliveryIsEstimated: Boolean(order.isEstimated),
+    customerLat: order.customerLat ?? null,
+    customerLng: order.customerLng ?? null,
     total: order.total,
     currency,
   });
