@@ -50,19 +50,24 @@ export function GeoapifyMapPickerModal({
   const [suggestions, setSuggestions] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
+  const [isResolvingAddress, setIsResolvingAddress] = useState(false);
   const [quotePreview, setQuotePreview] = useState(null);
   const [isQuoting, setIsQuoting] = useState(false);
 
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const markerRef = useRef(null);
+  const pinRequestIdRef = useRef(0);
+  const skipReverseLabelRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
     const nextLat = isValidCoordinate(initialLat, initialLng) ? Number(initialLat) : shopLat;
     const nextLng = isValidCoordinate(initialLat, initialLng) ? Number(initialLng) : shopLng;
+    skipReverseLabelRef.current = null;
     setPickedCoords({ lat: nextLat, lng: nextLng });
     setAddressLabel('');
+    setQuotePreview(null);
     setSearchText('');
     setSuggestions([]);
   }, [isOpen, initialLat, initialLng, shopLat, shopLng]);
@@ -153,20 +158,50 @@ export function GeoapifyMapPickerModal({
     markerRef.current.setLatLng([pickedCoords.lat, pickedCoords.lng]);
   }, [pickedCoords.lat, pickedCoords.lng]);
 
-  // Reverse geocode + quote preview whenever pin moves (customer mode)
+  // Reverse geocode + quote preview whenever pin moves, cancelling stale in-flight lookups.
   useEffect(() => {
-    if (!isOpen) return undefined;
-    const controller = new AbortController();
+    if (!isOpen) {
+      setIsResolvingAddress(false);
+      setIsQuoting(false);
+      return undefined;
+    }
 
-    if (hasMapKey) {
+    const requestId = ++pinRequestIdRef.current;
+    const controller = new AbortController();
+    const coordKey = `${pickedCoords.lat.toFixed(6)},${pickedCoords.lng.toFixed(6)}`;
+    const prefilled =
+      skipReverseLabelRef.current && skipReverseLabelRef.current.key === coordKey
+        ? skipReverseLabelRef.current.label
+        : null;
+    skipReverseLabelRef.current = null;
+
+    if (prefilled !== null) {
+      setAddressLabel(prefilled);
+      setIsResolvingAddress(false);
+    } else if (hasMapKey) {
+      setAddressLabel('');
+      setIsResolvingAddress(true);
       reverseGeoapifyPlace(pickedCoords.lat, pickedCoords.lng, mapKey, {
         signal: controller.signal,
-      }).then((label) => {
-        if (label) setAddressLabel(label);
-      });
+      })
+        .then((label) => {
+          if (!controller.signal.aborted && pinRequestIdRef.current === requestId) {
+            setAddressLabel(label || '');
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!controller.signal.aborted && pinRequestIdRef.current === requestId) {
+            setIsResolvingAddress(false);
+          }
+        });
+    } else {
+      setAddressLabel('');
+      setIsResolvingAddress(false);
     }
 
     if (mode === 'customer') {
+      setQuotePreview(null);
       setIsQuoting(true);
       fetchDeliveryDistanceQuote({
         destLat: pickedCoords.lat,
@@ -174,12 +209,29 @@ export function GeoapifyMapPickerModal({
         deliverySettings,
         signal: controller.signal,
       })
-        .then((quote) => setQuotePreview(quote))
-        .catch(() => {})
-        .finally(() => setIsQuoting(false));
+        .then((quote) => {
+          if (!controller.signal.aborted && pinRequestIdRef.current === requestId) {
+            setQuotePreview(quote);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted && pinRequestIdRef.current === requestId) {
+            setQuotePreview(null);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted && pinRequestIdRef.current === requestId) {
+            setIsQuoting(false);
+          }
+        });
+    } else {
+      setQuotePreview(null);
+      setIsQuoting(false);
     }
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+    };
   }, [isOpen, pickedCoords.lat, pickedCoords.lng, hasMapKey, mapKey, mode, deliverySettings]);
 
   // Debounced Geoapify place search
@@ -277,6 +329,8 @@ export function GeoapifyMapPickerModal({
                         key={s.id}
                         type="button"
                         onClick={() => {
+                          const key = `${Number(s.lat).toFixed(6)},${Number(s.lng).toFixed(6)}`;
+                          skipReverseLabelRef.current = { key, label: s.label };
                           setPickedCoords({ lat: s.lat, lng: s.lng });
                           setAddressLabel(s.label);
                           setSuggestions([]);
@@ -404,6 +458,11 @@ export function GeoapifyMapPickerModal({
           </button>
           <button
             type="button"
+            disabled={
+              isLocating ||
+              isResolvingAddress ||
+              (mode === 'customer' && (isQuoting || !quotePreview))
+            }
             onClick={() =>
               onConfirm({
                 lat: pickedCoords.lat,
@@ -412,13 +471,22 @@ export function GeoapifyMapPickerModal({
                 quote: quotePreview,
               })
             }
-            className="px-5 py-2 rounded-full text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+            className="px-5 py-2 rounded-full text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             style={{
               background: `linear-gradient(135deg, ${brandColor} 0%, #FF6B00 100%)`,
             }}
           >
-            <Check className="w-3.5 h-3.5" />
-            <span>Confirm Location</span>
+            {isLocating || isResolvingAddress || (mode === 'customer' && isQuoting) ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Resolving Pin...</span>
+              </>
+            ) : (
+              <>
+                <Check className="w-3.5 h-3.5" />
+                <span>Confirm Location</span>
+              </>
+            )}
           </button>
         </div>
       </div>

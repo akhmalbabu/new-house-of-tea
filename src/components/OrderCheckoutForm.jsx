@@ -165,6 +165,17 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
   const [locationError, setLocationError] = useState('');
 
   const skipNextWriteRef = useRef(false);
+  const gpsAbortRef = useRef(null);
+  const gpsReqIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      gpsAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     const handleSync = (event) => {
@@ -232,6 +243,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
     }
 
     const controller = new AbortController();
+    setDeliveryQuote(null);
     setIsCalculatingFee(true);
     setLocationError('');
 
@@ -306,7 +318,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
       ? `Location is ${effectiveDeliveryQuote.distanceKm} km away (max delivery radius is ${activeDeliverySettings.maxDeliveryKm} km).`
       : '',
     location:
-      isDelivery && distanceEnabled && !isOutOfRange && !isCalculatingFee && !hasValidDeliveryQuote
+      isDelivery && distanceEnabled && !isOutOfRange && !isCalculatingFee && !isLocatingGps && !hasValidDeliveryQuote
         ? hasPinnedCoords
           ? 'Unable to verify delivery fee. Please re-pin your delivery location.'
           : 'Pin your delivery location (GPS, Map, or Quick Area) to calculate delivery fee.'
@@ -319,7 +331,7 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
     !errors.address &&
     !errors.range &&
     !errors.location &&
-    (!isDelivery || hasValidDeliveryQuote);
+    (!isDelivery || (!isLocatingGps && hasValidDeliveryQuote));
 
   const markTouched = useCallback((field) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
@@ -333,6 +345,9 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
   const applyPinnedLocation = useCallback(
     ({ lat, lng, label = '', quote = null, areaPreset: nextPreset = '' }) => {
       if (!isValidCoordinate(lat, lng)) return;
+      gpsReqIdRef.current += 1;
+      gpsAbortRef.current?.abort();
+      setIsLocatingGps(false);
       const cleanLat = Math.round(Number(lat) * 1e6) / 1e6;
       const cleanLng = Math.round(Number(lng) * 1e6) / 1e6;
       setCustomerLat(cleanLat);
@@ -345,14 +360,17 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
           recalculateQuoteWithRules(quote, activeDeliverySettings) || quote
         );
       }
-      if (!address.trim() && label) {
+      if (label && (!address.trim() || address.trim() === locationLabel.trim())) {
         setAddress(label);
       }
     },
-    [address, activeDeliverySettings]
+    [address, locationLabel, activeDeliverySettings]
   );
 
   const clearPinnedLocation = useCallback(() => {
+    gpsReqIdRef.current += 1;
+    gpsAbortRef.current?.abort();
+    setIsLocatingGps(false);
     setCustomerLat(null);
     setCustomerLng(null);
     setLocationLabel('');
@@ -366,33 +384,59 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
       setLocationError('GPS is not supported on this browser. Please pick your location on the map.');
       return;
     }
+    const reqId = ++gpsReqIdRef.current;
+    gpsAbortRef.current?.abort();
+    const controller = new AbortController();
+    gpsAbortRef.current = controller;
+
     setIsLocatingGps(true);
     setLocationError('');
     const mapKey = String(import.meta.env.VITE_GEOAPIFY_MAP_KEY || '').trim();
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
+        if (!isMountedRef.current || controller.signal.aborted || gpsReqIdRef.current !== reqId) {
+          return;
+        }
         const cleanLat = Math.round(pos.coords.latitude * 1e6) / 1e6;
         const cleanLng = Math.round(pos.coords.longitude * 1e6) / 1e6;
         setCustomerLat(cleanLat);
         setCustomerLng(cleanLng);
+        setLocationLabel('');
+        setDeliveryQuote(null);
         setAreaPreset('');
         if (mapKey) {
-          const resolvedLabel = await reverseGeoapifyPlace(cleanLat, cleanLng, mapKey);
+          const resolvedLabel = await reverseGeoapifyPlace(cleanLat, cleanLng, mapKey, {
+            signal: controller.signal,
+          });
+          if (
+            !isMountedRef.current ||
+            controller.signal.aborted ||
+            gpsReqIdRef.current !== reqId
+          ) {
+            return;
+          }
           if (resolvedLabel) {
             setLocationLabel(resolvedLabel);
-            setAddress((prev) => (prev.trim() ? prev : resolvedLabel));
+            setAddress((prev) =>
+              !prev.trim() || prev.trim() === locationLabel.trim() ? resolvedLabel : prev
+            );
           }
         }
-        setIsLocatingGps(false);
+        if (isMountedRef.current && gpsReqIdRef.current === reqId) {
+          setIsLocatingGps(false);
+        }
       },
       () => {
+        if (!isMountedRef.current || controller.signal.aborted || gpsReqIdRef.current !== reqId) {
+          return;
+        }
         setIsLocatingGps(false);
         setLocationError('Location permission denied. Tap "Pick on Map" or select an area preset.');
       },
       { enableHighAccuracy: true, timeout: 9000 }
     );
-  }, []);
+  }, [locationLabel]);
 
   const saveDetails = useCallback(() => {
     const saved = writeSavedCustomerDetails(
@@ -424,6 +468,9 @@ export function useCheckoutState(defaultOrderType = 'Delivery') {
   ]);
 
   const clearSavedDetails = useCallback(() => {
+    gpsReqIdRef.current += 1;
+    gpsAbortRef.current?.abort();
+    setIsLocatingGps(false);
     try {
       localStorage.removeItem(CUSTOMER_DETAILS_KEY);
     } catch {

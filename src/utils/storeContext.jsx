@@ -162,7 +162,7 @@ function describeFirebaseError(error) {
   return error?.message || 'Firebase connection failed. Check your internet connection and Firestore Rules.';
 }
 
-function cloudSafeOrder(order) {
+export function cloudSafeOrder(order) {
   const safeItems = (order.items || []).map((entry) => {
     const dealPrice = Number(roundCurrency(toSafeNumber(entry.unitPrice ?? entry.price, 0)));
     const rawOriginal = Number(roundCurrency(toSafeNumber(entry.originalPrice, dealPrice)));

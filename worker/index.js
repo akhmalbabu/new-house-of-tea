@@ -280,8 +280,21 @@ export default {
       return handleDeliveryDistance(request, env);
     }
 
+    if (url.pathname.startsWith('/api/')) {
+      return jsonResponse({ error: 'API endpoint not found.' }, 404, 'no-store');
+    }
+
     if (env?.ASSETS && typeof env.ASSETS.fetch === 'function') {
-      return env.ASSETS.fetch(request);
+      const assetResponse = await env.ASSETS.fetch(request);
+      if (
+        assetResponse.status === 404 &&
+        (request.method === 'GET' || request.method === 'HEAD') &&
+        !/\.[a-z0-9]+$/i.test(url.pathname)
+      ) {
+        const indexUrl = new URL('/index.html', url.origin);
+        return env.ASSETS.fetch(new Request(indexUrl.toString(), request));
+      }
+      return assetResponse;
     }
 
     return new Response('Not found', { status: 404 });
