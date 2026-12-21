@@ -651,7 +651,7 @@ export function StoreProvider({ children }) {
   );
 
   const addMenuItem = useCallback(
-    (newItem) => {
+    async (newItem) => {
       const item = {
         ...newItem,
         itemNumber: formatItemNumber(newItem.itemNumber ?? newItem.number),
@@ -662,14 +662,15 @@ export function StoreProvider({ children }) {
       setMenuItems((previous) => sortItemsByNumber([...previous, item]));
       if (isAdminLoggedIn && db) {
         const { id, ...data } = item;
-        runCloudAction(() => setDoc(doc(db, 'menuItems', String(id)), data));
+        return runCloudAction(() => setDoc(doc(db, 'menuItems', String(id)), data));
       }
+      return { ok: true };
     },
     [isAdminLoggedIn, runCloudAction]
   );
 
   const updateMenuItem = useCallback(
-    (id, updates) => {
+    async (id, updates) => {
       const next = sortItemsByNumber(
         menuItems.map((item) => {
           if (item.id !== id) return item;
@@ -684,8 +685,9 @@ export function StoreProvider({ children }) {
       const item = next.find((entry) => entry.id === id);
       if (item && isAdminLoggedIn && db) {
         const { id: itemId, ...data } = item;
-        runCloudAction(() => setDoc(doc(db, 'menuItems', String(itemId)), data));
+        return runCloudAction(() => setDoc(doc(db, 'menuItems', String(itemId)), data));
       }
+      return { ok: true };
     },
     [menuItems, isAdminLoggedIn, runCloudAction]
   );
@@ -725,26 +727,28 @@ export function StoreProvider({ children }) {
   );
 
   const addBanner = useCallback(
-    (banner) => {
+    async (banner) => {
       const item = { ...banner, id: `banner-${Date.now()}`, active: true };
       setBanners((previous) => [...previous, item]);
       if (isAdminLoggedIn && db) {
         const { id, ...data } = item;
-        runCloudAction(() => setDoc(doc(db, 'banners', id), data));
+        return runCloudAction(() => setDoc(doc(db, 'banners', id), data));
       }
+      return { ok: true };
     },
     [isAdminLoggedIn, runCloudAction]
   );
 
   const updateBanner = useCallback(
-    (id, updates) => {
+    async (id, updates) => {
       const next = banners.map((banner) => (banner.id === id ? { ...banner, ...updates } : banner));
       setBanners(next);
       const item = next.find((banner) => banner.id === id);
       if (item && isAdminLoggedIn && db) {
         const { id: bannerId, ...data } = item;
-        runCloudAction(() => setDoc(doc(db, 'banners', bannerId), data));
+        return runCloudAction(() => setDoc(doc(db, 'banners', bannerId), data));
       }
+      return { ok: true };
     },
     [banners, isAdminLoggedIn, runCloudAction]
   );

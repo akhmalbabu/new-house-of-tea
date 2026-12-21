@@ -52,10 +52,11 @@ export function AdminSpecialOffersTab({
   const [editingOffer, setEditingOffer] = useState(null);
   const [isNewOffer, setIsNewOffer] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [isProcessingImage, setIsProcessingImage] = useState(false);
+  const [isOptimizing, setIsOptimizing] = useState(false);
   const [imageInfo, setImageInfo] = useState('');
   const [formError, setFormError] = useState('');
   const uploadSeqRef = useRef(0);
+  const submittingRef = useRef(false);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
@@ -65,10 +66,17 @@ export function AdminSpecialOffersTab({
     };
   }, []);
 
+  const closeOfferModal = () => {
+    if (submittingRef.current) return;
+    uploadSeqRef.current += 1;
+    setIsOptimizing(false);
+    setEditingOffer(null);
+  };
+
   const openNewOfferModal = () => {
     const nextIdx = specialOffers.length + 1;
     uploadSeqRef.current += 1;
-    setIsProcessingImage(false);
+    setIsOptimizing(false);
     setImageInfo('');
     setFormError('');
     setEditingOffer({
@@ -90,7 +98,7 @@ export function AdminSpecialOffersTab({
 
   const openEditOfferModal = (offer) => {
     uploadSeqRef.current += 1;
-    setIsProcessingImage(false);
+    setIsOptimizing(false);
     setImageInfo('');
     setFormError('');
     setEditingOffer({
@@ -106,12 +114,14 @@ export function AdminSpecialOffersTab({
     const input = e.target;
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (!file || isSaving) return;
 
     const seq = ++uploadSeqRef.current;
-    setIsProcessingImage(true);
+    setIsOptimizing(true);
     setImageInfo('');
     setFormError('');
+    // Clear stale preview immediately while the newly chosen file optimizes.
+    setEditingOffer((p) => (p ? { ...p, image: '', updatedAt: '' } : p));
 
     try {
       const result = await optimizeImageFile(file, IMAGE_UPLOAD_PRESETS.specialOffer);
@@ -127,7 +137,7 @@ export function AdminSpecialOffersTab({
       setFormError(error?.message || 'Could not convert poster image to WebP.');
     } finally {
       if (isMountedRef.current && uploadSeqRef.current === seq) {
-        setIsProcessingImage(false);
+        setIsOptimizing(false);
       }
     }
   };
@@ -149,7 +159,7 @@ export function AdminSpecialOffersTab({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!editingOffer || isSaving || isProcessingImage) return;
+    if (!editingOffer || isOptimizing || isSaving || submittingRef.current) return;
 
     if (!editingOffer.titleEn?.trim()) {
       setFormError('Enter an English offer title.');
@@ -174,6 +184,7 @@ export function AdminSpecialOffersTab({
       return;
     }
 
+    submittingRef.current = true;
     setFormError('');
     setIsSaving(true);
     try {
@@ -183,7 +194,7 @@ export function AdminSpecialOffersTab({
         : await onUpdateOffer(editingOffer.id, payload);
       if (!res?.ok) {
         const msg = res?.error || 'Could not save special offer.';
-        setFormError(msg);
+        if (isMountedRef.current) setFormError(msg);
         notify(msg);
         return;
       }
@@ -192,9 +203,11 @@ export function AdminSpecialOffersTab({
           ? `Special Offer ${normalizeOfferNumber(editingOffer.offerNumber)} created`
           : `Updated ${normalizeOfferNumber(editingOffer.offerNumber)}`
       );
-      setEditingOffer(null);
+      uploadSeqRef.current += 1;
+      if (isMountedRef.current) setEditingOffer(null);
     } finally {
-      setIsSaving(false);
+      submittingRef.current = false;
+      if (isMountedRef.current) setIsSaving(false);
     }
   };
 
@@ -400,7 +413,7 @@ export function AdminSpecialOffersTab({
       {editingOffer && (
         <div
           className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setEditingOffer(null)}
+          onClick={closeOfferModal}
         >
           <form
             onSubmit={handleSubmit}
@@ -415,8 +428,9 @@ export function AdminSpecialOffersTab({
               </h3>
               <button
                 type="button"
-                onClick={() => setEditingOffer(null)}
-                className="w-8 h-8 rounded-full bg-[#0B0B0D] border border-[#2A2A32] flex items-center justify-center cursor-pointer"
+                disabled={isSaving}
+                onClick={closeOfferModal}
+                className="w-8 h-8 rounded-full bg-[#0B0B0D] border border-[#2A2A32] flex items-center justify-center cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -644,14 +658,21 @@ export function AdminSpecialOffersTab({
                       }
                       className="w-full px-3 py-2 rounded-xl bg-[#16161A] border border-[#2A2A32] text-white"
                     />
-                    <label className="px-3 py-1.5 rounded-full bg-[#16161A] border border-[#2A2A32] hover:border-[#FF6B00] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                    <label
+                      className={`px-3 py-1.5 rounded-full bg-[#16161A] border border-[#2A2A32] hover:border-[#FF6B00] text-white font-bold inline-flex items-center gap-1.5 ${
+                        isOptimizing || isSaving
+                          ? 'opacity-50 cursor-not-allowed'
+                          : 'cursor-pointer'
+                      }`}
+                    >
                       <Upload className="w-3.5 h-3.5 text-[#FF8A00]" />
                       <span>
-                        {isProcessingImage ? 'Converting to WebP...' : 'Upload 1:1 Poster (Auto WebP)'}
+                        {isOptimizing ? 'Optimizing WebP...' : 'Upload 1:1 Poster (Auto WebP)'}
                       </span>
                       <input
                         type="file"
                         accept="image/*"
+                        disabled={isOptimizing || isSaving}
                         className="hidden"
                         onChange={handlePosterUpload}
                       />
@@ -706,21 +727,21 @@ export function AdminSpecialOffersTab({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={() => setEditingOffer(null)}
-                className="px-5 py-2.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white text-xs font-bold cursor-pointer"
+                onClick={closeOfferModal}
+                className="px-5 py-2.5 rounded-full bg-[#0B0B0D] border border-[#2A2A32] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={isSaving || isProcessingImage}
+                disabled={isSaving || isOptimizing}
                 className="px-6 py-2.5 rounded-full text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
                 style={{
                   background: `linear-gradient(135deg, ${brandColor}, #FF6B00)`,
                 }}
               >
-                {isProcessingImage
-                  ? 'Processing Photo...'
+                {isOptimizing
+                  ? 'Optimizing WebP...'
                   : isSaving
                     ? 'Saving...'
                     : isNewOffer
